@@ -1,5 +1,6 @@
 //! DSP が読むパラメータのスナップショット（プラグインの枠組みから切り離した素の値）。
 
+use crate::physics::stretch::StretchTable;
 use crate::space::SpaceKind;
 
 #[derive(Clone, Copy, Debug)]
@@ -22,8 +23,13 @@ pub struct Patch {
     pub hf_damp: f32,
     /// ダンパーの T60 [s]
     pub release: f32,
-    /// 1 鍵あたりの弦の本数（1 … 3）
+    /// 1 鍵あたりの弦の本数の上限（1 … 3）。実際の本数は音域で決まる（`strings_for`）
     pub unison: usize,
+    /// この鍵から上は弦 2 本、`trichord_from` から上は 3 本（それより下は 1 本）
+    pub bichord_from: u8,
+    pub trichord_from: u8,
+    /// この鍵から上にはダンパーがない（離鍵しても止まらない）。128 以上で全部の鍵にダンパーがある
+    pub undamped_from: u8,
     /// 弦どうしのずれ [cent]
     pub detune_cents: f32,
     /// 駒の結合 0 … 1
@@ -48,6 +54,10 @@ pub struct Patch {
     pub damper_level: f32,
     /// A4 の周波数 [Hz]
     pub a4: f32,
+    /// ストレッチチューニングの量 0（平均律）… 1（弦の非調和性どおり）… 2
+    pub stretch: f32,
+    /// 鍵ごとのストレッチ（`stretch`・Stiffness から作る。`refresh_stretch` で更新）
+    pub stretch_table: StretchTable,
     /// 微分音: 鍵 → 高さの割り当て
     pub micro: MicroMap,
     /// 空間系の種類・混ぜる量 0 … 1・大きさ（残響時間の倍率）
@@ -64,9 +74,33 @@ impl Patch {
         self.log_b + self.stiffness_tracking * crate::physics::dispersion::key_log_b_offset(self.register(note))
     }
 
-    /// 鍵 `note` が鳴らす高さ（MIDI ノート番号の単位。微分音では端数になる）
+    /// 鍵 `note` が鳴らす高さ（MIDI ノート番号の単位。微分音・ストレッチで端数になる）
     pub fn pitch(&self, note: u8) -> f32 {
-        self.micro.pitch(note)
+        let p = self.micro.pitch(note);
+        p + self.stretch_table.cents(p) / 100.0
+    }
+
+    /// `stretch_table` を今の Stiffness・Stretch に合わせる（変わっていなければ何もしない）
+    pub fn refresh_stretch(&mut self) {
+        self.stretch_table.refresh(self.log_b, self.stiffness_tracking, self.stretch);
+    }
+
+    /// 鍵 `note` の弦の本数（音域で 1〜3 本、`unison` が上限）
+    pub fn strings_for(&self, note: u8) -> usize {
+        let r = self.register(note);
+        let n = if r >= self.trichord_from {
+            3
+        } else if r >= self.bichord_from {
+            2
+        } else {
+            1
+        };
+        n.min(self.unison).max(1)
+    }
+
+    /// 鍵 `note` にダンパーがあるか
+    pub fn has_damper(&self, note: u8) -> bool {
+        self.register(note) < self.undamped_from
     }
 
     /// 鍵 `note` の基音 [Hz]
@@ -76,7 +110,7 @@ impl Patch {
 
     /// 鍵 `note` が鳴らす高さにいちばん近い鍵（音域で変わる物理量を選ぶのに使う）
     pub fn register(&self, note: u8) -> u8 {
-        self.pitch(note).round() as u8
+        self.micro.pitch(note).round() as u8
     }
 }
 
@@ -120,7 +154,7 @@ pub fn pitch_to_hz(pitch: f32, a4: f32) -> f32 {
 
 impl Default for Patch {
     fn default() -> Self {
-        Self {
+        let mut p = Self {
             log_b: -3.5,
             stiffness_tracking: 1.0,
             clamp: 0.0,
@@ -131,6 +165,11 @@ impl Default for Patch {
             hf_damp: 0.1,
             release: 0.15,
             unison: 3,
+            // A0〜F1 の 9 鍵が 1 本、F#1〜B2 の 18 鍵が 2 本（グランドピアノの典型的な張り方）
+            bichord_from: 30,
+            trichord_from: 48,
+            // F#6 から上にはダンパーがない
+            undamped_from: 90,
             detune_cents: 0.2,
             bridge_coupling: 0.25,
             polarization: 0.3,
@@ -144,11 +183,15 @@ impl Default for Patch {
             key_return_level: 1.0,
             damper_level: 1.0,
             a4: 440.0,
+            stretch: 1.0,
+            stretch_table: StretchTable::default(),
             micro: MicroMap::EQUAL,
             space: SpaceKind::Off,
             space_mix: 0.25,
             space_size: 1.0,
             gain: 1.0,
-        }
+        };
+        p.refresh_stretch();
+        p
     }
 }

@@ -7,6 +7,11 @@
 //!
 //! 響板の応答 = 密な減衰モード列 + 短い帯域ノイズ（初期の拡散成分）。
 //! 左右で異なる「マイク位置」の重みを使うので、ここで自然なステレオになる。
+//!
+//! 打鍵音（ハンマーの反作用、鍵が棚板に当たる音など）はアクションと枠を伝わって入るので、
+//! 駒とは別の入力点として、モードごとに別の重みで入れる。同じ点に入れると、ハンマーの反作用と
+//! 弦が駒を押す力は符号が逆なので、打鍵直後の低い成分が打ち消し合ってしまう
+//! （高音の打鍵の「ゴン」が実録音より 15〜25 dB 小さかった）。
 
 use std::f32::consts::{PI, TAU};
 
@@ -34,6 +39,8 @@ pub struct Soundboard {
     zr: [f32; N_MODES],
     zi: [f32; N_MODES],
     input: [f32; N_MODES],
+    /// 枠からの入力点での重み（駒の入力点 `input` とはモードごとに違う）
+    input_frame: [f32; N_MODES],
     wl: [f32; N_MODES],
     wr: [f32; N_MODES],
     /// FIR のタップ数
@@ -59,6 +66,7 @@ impl Soundboard {
             zr: [0.0; N_MODES],
             zi: [0.0; N_MODES],
             input: [0.0; N_MODES],
+            input_frame: [0.0; N_MODES],
             wl: [0.0; N_MODES],
             wr: [0.0; N_MODES],
             fir_len,
@@ -130,6 +138,14 @@ impl Soundboard {
         for m in 0..N_MODES {
             self.input[m] *= norm;
         }
+        // 枠からの入力点: モード形の値は入力点で変わるので、大きさと符号をモードごとに振り直す
+        // （平均のパワーは駒の入力点と同じ。上の乱数列を変えないよう別の種を使う）。
+        // 初期の拡散成分（FIR）には入れない（駒の入力と同じ FIR を通すと、そこでまた打ち消し合う）
+        let mut frame_rng = Rng::new(0x0f4a_3e11);
+        for m in 0..N_MODES {
+            let g = (2.0 * frame_rng.uniform()).sqrt() * frame_rng.bipolar().signum();
+            self.input_frame[m] = self.input[m] * g;
+        }
 
         // 初期の拡散成分: 指数減衰する帯域ノイズ。
         // ノイズの並びがサンプルレートで変わると周波数特性の凸凹も変わってしまうので、
@@ -166,19 +182,29 @@ impl Soundboard {
         }
     }
 
-    /// `dry`: 弦の音（駒の力）、`input`: 響板への入力（弦 + 打鍵音など）。
+    /// `dry`: 弦の音（駒の力）、`input`: 駒から響板への入力（弦 + 共鳴弦）、`frame`: 枠からの入力（打鍵音など）。
     /// 出力 = gain · ((1 − mix)·dry + mix·響板)
-    pub fn render(&mut self, dry: &[f32], input: &[f32], mix: f32, gain: f32, left: &mut [f32], right: &mut [f32]) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        dry: &[f32],
+        input: &[f32],
+        frame: &[f32],
+        mix: f32,
+        gain: f32,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
         let dry_gain = (1.0 - mix) * gain;
         let wet_gain = mix * gain;
         for i in 0..dry.len() {
-            let x = input[i];
+            let (x, xf) = (input[i], frame[i]);
 
             let mut l = 0.0;
             let mut r = 0.0;
             for m in 0..N_MODES {
                 let (a, b) = (self.zr[m], self.zi[m]);
-                self.zr[m] = self.pr[m] * a - self.pi[m] * b + self.input[m] * x;
+                self.zr[m] = self.pr[m] * a - self.pi[m] * b + self.input[m] * x + self.input_frame[m] * xf;
                 self.zi[m] = self.pr[m] * b + self.pi[m] * a;
                 l += self.wl[m] * self.zi[m];
                 r += self.wr[m] * self.zi[m];
