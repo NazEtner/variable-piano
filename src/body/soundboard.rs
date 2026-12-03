@@ -15,7 +15,11 @@ use crate::util::filters::{DcBlocker, OnePoleLp};
 use crate::util::rng::Rng;
 
 pub const N_MODES: usize = 128;
-pub const FIR_LEN: usize = 512;
+/// 初期の拡散成分（FIR）の長さ [s]。サンプルレートに依らず同じ時間だけ鳴るよう、タップ数は fs から決める
+const FIR_SECONDS: f32 = PROTO_LEN as f32 / PROTO_FS;
+/// 拡散成分の原型を作るサンプルレートと長さ
+const PROTO_FS: f32 = 48_000.0;
+const PROTO_LEN: usize = 512;
 /// 響板が空気へ音を出す効率は低域で落ちる（板の寸法より波長が長いと前後で打ち消す）。
 /// その折れ点 [Hz]（中くらいの響板で）
 const RADIATION_CUTOFF: f32 = 120.0;
@@ -30,10 +34,12 @@ pub struct Soundboard {
     input: [f32; N_MODES],
     wl: [f32; N_MODES],
     wr: [f32; N_MODES],
-    fir_l: [f32; FIR_LEN],
-    fir_r: [f32; FIR_LEN],
-    /// 2 倍長のリングバッファ（どの位置からでも FIR_LEN 個が連続して読める）
-    history: [f32; FIR_LEN * 2],
+    /// FIR のタップ数
+    fir_len: usize,
+    fir_l: Box<[f32]>,
+    fir_r: Box<[f32]>,
+    /// 2 倍長のリングバッファ（どの位置からでも fir_len 個が連続して読める）
+    history: Box<[f32]>,
     pos: usize,
     /// 低域の放射効率（1 次のハイパスを 2 段: 12 dB/oct）
     radiation_l: [DcBlocker; 2],
@@ -42,6 +48,7 @@ pub struct Soundboard {
 
 impl Soundboard {
     pub fn new(fs: f32) -> Self {
+        let fir_len = ((FIR_SECONDS * fs).round() as usize).max(1);
         let mut sb = Self {
             fs,
             size: f32::NAN,
@@ -52,9 +59,10 @@ impl Soundboard {
             input: [0.0; N_MODES],
             wl: [0.0; N_MODES],
             wr: [0.0; N_MODES],
-            fir_l: [0.0; FIR_LEN],
-            fir_r: [0.0; FIR_LEN],
-            history: [0.0; FIR_LEN * 2],
+            fir_len,
+            fir_l: vec![0.0; fir_len].into_boxed_slice(),
+            fir_r: vec![0.0; fir_len].into_boxed_slice(),
+            history: vec![0.0; fir_len * 2].into_boxed_slice(),
             pos: 0,
             radiation_l: [DcBlocker::default(); 2],
             radiation_r: [DcBlocker::default(); 2],
@@ -112,31 +120,43 @@ impl Soundboard {
             // 白色入力に対する出力パワー（共振器 1/(1−r²)·(1−r)² ≈ (1−r)/2）
             power += amp * amp * (1.0 - r) * (1.0 - r) / (1.0 - r * r);
         }
-        // モード列全体で、白色入力の利得をおおよそ 1 に
-        let norm = 0.8 / power.max(1e-12).sqrt();
+        // モード列全体で、白色入力の利得をおおよそ 1 に。白色ノイズのパワーは帯域幅（fs）に
+        // 比例するので、48 kHz のときの値に揃える（そうしないと fs で響板の音量が変わる）
+        let rate = fs / 48_000.0;
+        let norm = 0.8 / (power * rate).max(1e-12).sqrt();
         for m in 0..N_MODES {
             self.input[m] *= norm;
         }
 
-        // 初期の拡散成分: 指数減衰する帯域ノイズ
+        // 初期の拡散成分: 指数減衰する帯域ノイズ。
+        // ノイズの並びがサンプルレートで変わると周波数特性の凸凹も変わってしまうので、
+        // 常に 48 kHz で原型を作り、それを fs に合わせて補間する（どの fs でも同じ響板になる）
         let tau = 0.006 * (0.5 + size);
         let mut lp_l = OnePoleLp::default();
         let mut lp_r = OnePoleLp::default();
-        lp_l.set_cutoff(5000.0 * scale, fs);
-        lp_r.set_cutoff(5000.0 * scale, fs);
+        lp_l.set_cutoff(5000.0 * scale, PROTO_FS);
+        lp_r.set_cutoff(5000.0 * scale, PROTO_FS);
+        let mut proto_l = [0.0f32; PROTO_LEN];
+        let mut proto_r = [0.0f32; PROTO_LEN];
         let mut el = 0.0;
         let mut er = 0.0;
-        for i in 0..FIR_LEN {
-            let env = (-(i as f32) / (tau * fs)).exp();
-            self.fir_l[i] = lp_l.process(rng.bipolar()) * env;
-            self.fir_r[i] = lp_r.process(rng.bipolar()) * env;
-            el += self.fir_l[i] * self.fir_l[i];
-            er += self.fir_r[i] * self.fir_r[i];
+        for i in 0..PROTO_LEN {
+            let env = (-(i as f32) / (tau * PROTO_FS)).exp();
+            proto_l[i] = lp_l.process(rng.bipolar()) * env;
+            proto_r[i] = lp_r.process(rng.bipolar()) * env;
+            el += proto_l[i] * proto_l[i];
+            er += proto_r[i] * proto_r[i];
         }
-        let (gl, gr) = (0.6 / el.max(1e-12).sqrt(), 0.6 / er.max(1e-12).sqrt());
-        for i in 0..FIR_LEN {
-            self.fir_l[i] *= gl;
-            self.fir_r[i] *= gr;
+        // 連続時間で同じインパルス応答 h(t) にするため、1 タップあたりの値は 48 kHz / fs 倍
+        let (gl, gr) = (0.6 / el.max(1e-12).sqrt() / rate, 0.6 / er.max(1e-12).sqrt() / rate);
+        let step = PROTO_FS / fs;
+        for i in 0..self.fir_len {
+            let t = i as f32 * step;
+            let j = t as usize;
+            let frac = t - j as f32;
+            let at = |p: &[f32; PROTO_LEN], j: usize| p.get(j).copied().unwrap_or(0.0);
+            self.fir_l[i] = gl * (at(&proto_l, j) + frac * (at(&proto_l, j + 1) - at(&proto_l, j)));
+            self.fir_r[i] = gr * (at(&proto_r, j) + frac * (at(&proto_r, j + 1) - at(&proto_r, j)));
         }
     }
 
@@ -158,10 +178,11 @@ impl Soundboard {
                 r += self.wr[m] * self.zi[m];
             }
 
-            self.pos = if self.pos == 0 { FIR_LEN - 1 } else { self.pos - 1 };
+            let n = self.fir_len;
+            self.pos = if self.pos == 0 { n - 1 } else { self.pos - 1 };
             self.history[self.pos] = x;
-            self.history[self.pos + FIR_LEN] = x;
-            let h = &self.history[self.pos..self.pos + FIR_LEN];
+            self.history[self.pos + n] = x;
+            let h = &self.history[self.pos..self.pos + n];
             for ((fl, fr), x) in self.fir_l.iter().zip(&self.fir_r).zip(h) {
                 l += fl * x;
                 r += fr * x;

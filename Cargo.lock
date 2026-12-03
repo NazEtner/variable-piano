@@ -2612,8 +2612,9 @@ dependencies = [
 
 [[package]]
 name = "variable_piano"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "cpal",
  "nih_plug",
  "nih_plug_egui",
  "num-complex",
