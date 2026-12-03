@@ -99,8 +99,5 @@ pub fn knob<P: Param>(ui: &mut Ui, label: &str, param: &P, setter: &ParamSetter,
         if active { accent } else { Color32::from_gray(140) },
     );
 
-    response.on_hover_text(format!(
-        "{}\nドラッグ: 変更 / Shift: 細かく / ダブルクリック: 既定値",
-        param.name()
-    ))
+    response
 }
