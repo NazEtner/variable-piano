@@ -45,6 +45,9 @@ pub struct VariablePianoParams {
     pub hardness: FloatParam,
     #[id = "hmass"]
     pub hammer_mass: FloatParam,
+    /// ハンマーが弦を叩く音の大きさ
+    #[id = "impact"]
+    pub impact: FloatParam,
 
     // --- ベロシティ ---
     /// 音色を固定するベロシティ（1 … 127）
@@ -144,6 +147,8 @@ const KEY_HIGH: i32 = 108;
 /// 「ダンパーのない鍵」をなくす値（鍵盤の上の端の一つ上）
 const NO_DAMPERS_OFF: i32 = KEY_HIGH + 1;
 
+/// Impact の上限（300 %）
+const IMPACT_MAX: f32 = 3.0;
 /// Velocity Range の上限 [dB]
 const VELOCITY_RANGE_MAX_DB: f32 = 40.0;
 
@@ -219,6 +224,12 @@ impl Default for VariablePianoParams {
             .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
             .with_unit(" x")
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
+
+            // 打鍵のときにだけ読むので、スムーザーは要らない
+            impact: FloatParam::new("Impact", d.impact, FloatRange::Linear { min: 0.0, max: IMPACT_MAX })
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
 
             // どれも打鍵のときにだけ読むので、スムーザーは要らない
             timbre_velocity: IntParam::new(
@@ -329,6 +340,7 @@ impl VariablePianoParams {
             strike_pos: s(&self.strike_pos),
             hardness: s(&self.hardness),
             hammer_mass: s(&self.hammer_mass),
+            impact: self.impact.value(),
             decay: s(&self.decay),
             hf_damp: s(&self.hf_damping),
             release: s(&self.release),

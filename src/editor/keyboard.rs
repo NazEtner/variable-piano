@@ -12,6 +12,8 @@ const PRESSED: Color32 = Color32::from_rgb(255, 170, 80);
 /// 微分音を割り当てた鍵
 const MICRO_WHITE: Color32 = Color32::from_rgb(170, 230, 215);
 const MICRO_BLACK: Color32 = Color32::from_rgb(40, 110, 95);
+/// PC のキーボードで鳴らせる範囲の印
+const PC_RANGE: Color32 = Color32::from_rgb(255, 170, 80);
 
 #[derive(Default)]
 pub struct KeyboardState {
@@ -50,7 +52,15 @@ impl Layout {
     }
 }
 
-pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut KeyboardState, micro: &MicroMap) {
+/// `pc_range`: PC のキーボードで鳴らせる鍵の範囲（鍵盤の下に印を付ける）
+pub fn keyboard(
+    ui: &mut Ui,
+    size: Vec2,
+    shared: &SharedState,
+    state: &mut KeyboardState,
+    micro: &MicroMap,
+    pc_range: Option<(u8, u8)>,
+) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let n_white = (LOWEST..=HIGHEST).filter(|&n| !is_black(n)).count();
     let layout = Layout { rect, white_w: rect.width() / n_white as f32 };
@@ -106,5 +116,14 @@ pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut Keybo
         let r = layout.key_rect(note);
         let base = if micro.is_mapped(note) { MICRO_BLACK } else { Color32::from_gray(28) };
         painter.rect_filled(r, 2.0, fill(note, base));
+    }
+    if let Some((low, high)) = pc_range {
+        let (low, high) = (low.max(LOWEST), high.min(HIGHEST));
+        if low <= high {
+            let left = layout.key_rect(low).left();
+            let right = (low..=high).map(|n| layout.key_rect(n).right()).fold(left, f32::max);
+            let bar = Rect::from_min_max(Pos2::new(left, rect.bottom() - 3.0), Pos2::new(right, rect.bottom()));
+            painter.rect_filled(bar, 1.0, PC_RANGE);
+        }
     }
 }

@@ -100,6 +100,11 @@ const KNOCK_RING: f32 = 0.035;
 const KEYBED_LEVEL: f32 = 0.012;
 /// 離した鍵が戻る音の大きさ（Noise = 1 のとき）
 const KEY_RETURN_LEVEL: f32 = 0.08;
+/// Impact（ハンマーが弦を叩いた音の大きさ）を効かせる時間（時定数）[s]。
+/// 打鍵直後は、フェルトが弦を急に動かし始めたことによる音（高い部分音の束と、急な立ち上がりで
+/// 鳴る響板の「コン」）が強く、それが百数十 ms で持続する音に変わる。その間の弦の音を
+/// 1 + (Impact − 1)·e^{−t/τ} 倍にする。0 % ではこの部分が消え、柔らかく立ち上がる
+const IMPACT_TIME: f32 = 0.03;
 
 pub struct Voice {
     pub note: u8,
@@ -164,6 +169,11 @@ pub struct Voice {
     keybed: Thud,
     key_return: Thud,
 
+    /// 弦の音に掛ける倍率から 1 を引いたもの（打鍵で Impact − 1、だんだん 0 へ）
+    impact_excess: f32,
+    /// `impact_excess` の 1 サンプルごとの減り方
+    impact_decay: f32,
+
     peak: f32,
     quiet_blocks: u32,
 }
@@ -207,6 +217,8 @@ impl Voice {
             rub: DamperRub::new(2),
             keybed: Thud::new(1),
             key_return: Thud::new(3),
+            impact_excess: 0.0,
+            impact_decay: 0.0,
             peak: 0.0,
             quiet_blocks: 0,
         }
@@ -239,6 +251,7 @@ impl Voice {
         self.rub.stop();
         self.keybed.stop();
         self.key_return.stop();
+        self.impact_excess = 0.0;
         self.last_force = 0.0;
         self.peak = 0.0;
     }
@@ -297,6 +310,10 @@ impl Voice {
         }
         // β と打点コンプライアンスはハンマーが動いているときだけ計算するので、もう一度
         self.update_coeffs(patch, fs, sustain);
+
+        // ハンマーが弦を叩いた音の大きさ（叩き直しでは、鳴っていた音にもしばらく掛かる）
+        self.impact_excess = patch.impact.max(0.0) - 1.0;
+        self.impact_decay = (-1.0 / (IMPACT_TIME * fs)).exp();
         self.striking = false;
 
         // 鍵が棚板に当たる音。強く弾くほど大きく、ハンマーが弦に当たるのとほぼ同時
@@ -617,6 +634,15 @@ impl Voice {
 
             y += self.tension.phantom(&self.modes, n_str);
 
+            // ハンマーが弦を叩いた音: 打鍵直後だけ、弦の音を Impact 倍に近づける
+            if self.impact_excess != 0.0 {
+                y *= 1.0 + self.impact_excess;
+                self.impact_excess *= self.impact_decay;
+                if self.impact_excess.abs() < 1e-4 {
+                    self.impact_excess = 0.0;
+                }
+            }
+
             peak = peak.max(y.abs());
             *out += y;
             *body_out += self.keybed.sample() + self.key_return.sample();
@@ -799,5 +825,40 @@ mod tests {
         let a = rms(&before[before.len() - 128..]);
         let b = rms(&after);
         assert!(b > 0.5 * a && b < 2.0 * a, "rms before {a}, after {b}");
+    }
+
+    /// Impact は打鍵直後の明るい成分（ハンマーが弦を叩いた音）だけを変え、しばらく後の音は変えない
+    #[test]
+    fn impact_changes_only_the_attack() {
+        let fs = 48_000;
+        let energy = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+        // 打鍵から 15 ms（叩く音）と 300 ms 以降（持続する音）
+        let early = |x: &[f32]| energy(&x[..fs * 15 / 1000]);
+        let late = |x: &[f32]| energy(&x[fs * 300 / 1000..]);
+        // 0.6 s ぶん鳴らす
+        let render = |patch: &Patch| {
+            let mut v = Voice::new();
+            v.strike(60, 0.6, 1, patch, fs as f32, false);
+            let mut out = Vec::new();
+            while out.len() < fs * 6 / 10 {
+                v.update_coeffs(patch, fs as f32, false);
+                let mut bridge = [0.0f32; crate::engine::BLOCK];
+                let mut body = [0.0f32; crate::engine::BLOCK];
+                let mut impact = [[0.0f32; crate::engine::BLOCK]; N_DRIVES];
+                v.render(&mut bridge, &mut body, &mut impact);
+                out.extend_from_slice(&bridge);
+            }
+            out
+        };
+        let base = render(&Patch::default());
+        assert_eq!(base, render(&Patch { impact: 1.0, ..Patch::default() }));
+        let soft = render(&Patch { impact: 0.0, ..Patch::default() });
+        let loud = render(&Patch { impact: 2.5, ..Patch::default() });
+        assert!(early(&soft) < 0.9 * early(&base), "hit 0 %: {} vs {}", early(&soft), early(&base));
+        assert!(early(&loud) > 1.2 * early(&base), "hit 250 %: {} vs {}", early(&loud), early(&base));
+        for x in [&soft, &loud] {
+            let r = late(x) / late(&base);
+            assert!((r - 1.0).abs() < 0.01, "sustain changed by {r}");
+        }
     }
 }

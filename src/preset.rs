@@ -704,6 +704,7 @@ mod tests {
                 "strike" => p.strike_pos = v,
                 "hard" => p.hardness = v,
                 "hmass" => p.hammer_mass = v,
+                "impact" => p.impact = v,
                 "tvel" => p.timbre_velocity = v / 127.0,
                 "tfollow" => p.timbre_follow = v,
                 "velrange" => p.velocity_range_db = v,
@@ -758,6 +759,9 @@ mod tests {
             for (note, velocity) in [(36u8, 0.3f32), (60, 0.7), (84, 1.0)] {
                 let mut engine = crate::engine::Engine::new(fs);
                 let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+                // エンジンは render で patch を受け取る。打鍵のときに読む値（Hardness など）が
+                // 効くよう、打鍵の前に一度渡す
+                engine.render(&patch, &mut l[..32], &mut r[..32]);
                 engine.note_on(note, velocity);
                 let mut peak = 0.0f32;
                 for _ in 0..(fs as usize / 2 / 512) {

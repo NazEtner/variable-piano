@@ -15,6 +15,8 @@ pub struct Patch {
     pub strike_pos: f32,
     /// フェルトの硬さ 0 … 1
     pub hardness: f32,
+    /// ハンマーが弦を叩く音（打鍵直後の明るい成分）の大きさ 0 … 3（1 = 物理モデルのまま）
+    pub impact: f32,
     /// ハンマー質量の倍率
     pub hammer_mass: f32,
     /// C4 での基音の T60 [s]
@@ -189,6 +191,7 @@ impl Default for Patch {
             clamp: 0.0,
             strike_pos: 0.125,
             hardness: 0.5,
+            impact: 1.0,
             hammer_mass: 1.0,
             decay: 20.0,
             hf_damp: 0.1,
