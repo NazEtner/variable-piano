@@ -2,12 +2,16 @@
 
 use nih_plug_egui::egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
+use crate::patch::MicroMap;
 use crate::shared::SharedState;
 
 const LOWEST: u8 = 21;
 const HIGHEST: u8 = 108;
 const SOUNDING: Color32 = Color32::from_rgb(110, 190, 255);
 const PRESSED: Color32 = Color32::from_rgb(255, 170, 80);
+/// 微分音を割り当てた鍵
+const MICRO_WHITE: Color32 = Color32::from_rgb(170, 230, 215);
+const MICRO_BLACK: Color32 = Color32::from_rgb(40, 110, 95);
 
 #[derive(Default)]
 pub struct KeyboardState {
@@ -46,7 +50,7 @@ impl Layout {
     }
 }
 
-pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut KeyboardState) {
+pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut KeyboardState, micro: &MicroMap) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let n_white = (LOWEST..=HIGHEST).filter(|&n| !is_black(n)).count();
     let layout = Layout { rect, white_w: rect.width() / n_white as f32 };
@@ -85,7 +89,8 @@ pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut Keybo
     };
     for note in (LOWEST..=HIGHEST).filter(|&n| !is_black(n)) {
         let r = layout.key_rect(note);
-        painter.rect_filled(r.shrink(0.5), 2.0, fill(note, Color32::from_gray(232)));
+        let base = if micro.is_mapped(note) { MICRO_WHITE } else { Color32::from_gray(232) };
+        painter.rect_filled(r.shrink(0.5), 2.0, fill(note, base));
         painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, Color32::from_gray(40)), StrokeKind::Inside);
         if note % 12 == 0 {
             painter.text(
@@ -99,6 +104,7 @@ pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut Keybo
     }
     for note in (LOWEST..=HIGHEST).filter(|&n| is_black(n)) {
         let r = layout.key_rect(note);
-        painter.rect_filled(r, 2.0, fill(note, Color32::from_gray(28)));
+        let base = if micro.is_mapped(note) { MICRO_BLACK } else { Color32::from_gray(28) };
+        painter.rect_filled(r, 2.0, fill(note, base));
     }
 }

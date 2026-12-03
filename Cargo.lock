@@ -2615,9 +2615,11 @@ name = "variable_piano"
 version = "0.2.0"
 dependencies = [
  "cpal",
+ "egui-baseview",
  "nih_plug",
  "nih_plug_egui",
  "num-complex",
+ "serde",
 ]
 
 [[package]]
