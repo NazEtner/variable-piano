@@ -73,15 +73,15 @@ pub fn knob<P: Param>(ui: &mut Ui, label: &str, param: &P, setter: &ParamSetter,
     let angle = START + SWEEP * value;
     let active = response.hovered() || response.dragged();
 
-    painter.add(Shape::line(arc(START, START + SWEEP), Stroke::new(4.0, Color32::from_gray(58))));
+    painter.add(Shape::line(arc(START, START + SWEEP), Stroke::new(4.0_f32, Color32::from_gray(58))));
     if value > 0.002 {
-        painter.add(Shape::line(arc(START, angle), Stroke::new(4.0, accent)));
+        painter.add(Shape::line(arc(START, angle), Stroke::new(4.0_f32, accent)));
     }
     painter.circle_filled(center, RADIUS - 6.0, Color32::from_gray(if active { 70 } else { 50 }));
     let dir = Vec2::new(angle.cos(), angle.sin());
     painter.line_segment(
         [center + dir * (RADIUS - 14.0), center + dir * (RADIUS - 6.0)],
-        Stroke::new(2.5, Color32::from_gray(235)),
+        Stroke::new(2.5_f32, Color32::from_gray(235)),
     );
 
     painter.text(

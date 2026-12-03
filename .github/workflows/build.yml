@@ -1,0 +1,132 @@
+name: Build
+
+# main への push と PR ではビルドとテストだけ行い、成果物を Actions の Artifacts に置く。
+# v で始まるタグ（例: v0.1.0）を push すると、加えて GitHub Release を作る。
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: macos-universal, os: macos-latest }
+          - { name: linux, os: ubuntu-22.04 }
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev libxkbcommon-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Test
+        run: cargo test --release --workspace
+
+      - name: Clippy
+        if: runner.os == 'Linux'
+        # nih_export_vst3! が展開する vst3-com のマクロに末尾のセミコロンがあり、新しい rustc が警告する。
+        # 依存側の問題なので許可する（この lint は Rust 1.95 にはなく、コードに書くと古い rustc では unknown lint で失敗する）
+        run: >-
+          cargo clippy --release --workspace --all-targets --
+          -D warnings -A semicolon-in-expressions-from-non-local-macros
+
+      - name: Bundle VST3 / CLAP and build standalone
+        run: |
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=10.13
+            cargo xtask bundle-universal variable_piano --release
+            for t in x86_64-apple-darwin aarch64-apple-darwin; do
+              cargo build --release --bin variable_piano_standalone --target "$t"
+            done
+            lipo -create -output target/bundled/variable_piano_standalone \
+              target/x86_64-apple-darwin/release/variable_piano_standalone \
+              target/aarch64-apple-darwin/release/variable_piano_standalone
+          else
+            cargo xtask bundle variable_piano --release
+            cargo build --release --bin variable_piano_standalone
+            exe=variable_piano_standalone
+            [[ "${{ runner.os }}" == "Windows" ]] && exe="$exe.exe"
+            cp "target/release/$exe" target/bundled/
+          fi
+
+      - name: Collect files
+        run: |
+          dir="variable-piano-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          mv target/bundled/* "dist/$dir/"
+          cp LICENSE "dist/$dir/LICENSE.txt"
+          cp ".github/release/README-${{ runner.os }}.txt" "dist/$dir/README.txt"
+          ls -la "dist/$dir"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: variable-piano-${{ matrix.name }}
+          path: dist
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create zip archives
+        run: |
+          mkdir release
+          for a in artifacts/*; do
+            name=$(basename "$a")
+            (cd "$a" && zip -r -y "../../release/$name-$GITHUB_REF_NAME.zip" .)
+          done
+          ls -la release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip \
+            --verify-tag \
+            --title "Variable Piano $GITHUB_REF_NAME" \
+            --generate-notes

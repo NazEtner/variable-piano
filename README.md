@@ -4,6 +4,11 @@
 Rust + [nih-plug](https://github.com/robbert-vdh/nih-plug) で VST3 / CLAP を出力する。
 設計は [docs/DESIGN.md](docs/DESIGN.md)。
 
+## ダウンロード
+
+[Releases](https://github.com/NazEtner/variable-piano/releases) に Windows / macOS（universal）/ Linux 用の zip がある。
+中身は VST3・CLAP・スタンドアロン版と、OS ごとのインストール方法（README.txt）。
+
 ## ビルド
 
 ```powershell
@@ -46,6 +51,20 @@ cargo run --release --example note -- c4.wav 60 0.6 8 8 body_mix=0.5
 
 実録音との比較の結果とやり方は [docs/comparison/README.md](docs/comparison/README.md)（スクリプトは `tools/compare/`）。
 
+## リリースの作り方
+
+`.github/workflows/build.yml` が、main への push と PR のたびに 3 OS でテストとビルドをし、
+成果物を Actions の Artifacts に置く。`v` で始まるタグを push すると、加えて GitHub Release を作る。
+タグは `Cargo.toml` の `version` と一致していないと失敗する（`version = "0.1.0"` なら `v0.1.0`）。
+
+```powershell
+git tag v0.1.0
+```
+
+```powershell
+git push origin v0.1.0
+```
+
 ## ソースの構成
 
 | パス | 内容 |
@@ -54,6 +73,7 @@ cargo run --release --example note -- c4.wav 60 0.6 8 8 body_mix=0.5
 | `src/editor/` | GUI: ノブ、倍音系列の表示、鍵盤 |
 | `src/shared.rs` | 音声スレッドと GUI のあいだの原子変数 |
 | `src/bin/standalone.rs` | スタンドアロン版 |
+| `.github/` | CI とリリース（OS ごとの同梱 README も） |
 | `src/params.rs` | ホストに見せるパラメータ |
 | `src/patch.rs` | DSP が読むパラメータのスナップショット |
 | `src/physics/` | 分散関係・減衰・鍵ごとの弦とハンマーの物理量・駒アドミタンス（§1） |

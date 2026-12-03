@@ -1,6 +1,9 @@
 //! Variable Piano — 弦の硬さを理想弦から剛体の棒まで連続的に変えられるピアノ音源。
 //! 設計は docs/DESIGN.md を参照。
 
+// DSP のループは同じ添字で複数の配列（SoA）を読み書きするので、添字のループのほうが読みやすい
+#![allow(clippy::needless_range_loop)]
+
 pub mod body;
 pub mod editor;
 pub mod engine;
