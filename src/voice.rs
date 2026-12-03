@@ -80,6 +80,8 @@ const KEY_RETURN_LEVEL: f32 = 0.08;
 
 pub struct Voice {
     pub note: u8,
+    /// 鳴らしている高さにいちばん近い鍵（微分音では `note` と違う。音域で変わる量に使う）
+    register: u8,
     active: bool,
     key_down: bool,
     damped: bool,
@@ -137,6 +139,7 @@ impl Voice {
     pub fn new() -> Self {
         Self {
             note: 0,
+            register: 60,
             active: false,
             key_down: false,
             damped: true,
@@ -215,12 +218,13 @@ impl Voice {
         self.quiet_blocks = 0;
         self.n_live = MAX_MODES;
         self.striking = true;
-        self.props = StringProps::new(note, patch.hardness, patch.hammer_mass);
+        self.props = StringProps::at(patch.pitch(note), patch.a4, patch.hardness, patch.hammer_mass);
+        self.register = patch.register(note);
         self.update_coeffs(patch, fs, sustain);
 
         self.hammer.configure(
             self.n_strings,
-            self.props.hammer_mass / (self.n_strings as f32).powf(hammer_mass_split(note)),
+            self.props.hammer_mass / (self.n_strings as f32).powf(hammer_mass_split(self.register)),
             self.props.felt_k,
             self.props.felt_p,
             self.props.felt_alpha,
@@ -241,7 +245,7 @@ impl Voice {
         // 鍵が棚板に当たる音。強く弾くほど大きく、ハンマーが弦に当たるのとほぼ同時
         self.rub.stop();
         let v2 = velocity * velocity;
-        self.keybed.trigger(patch.noise * KEYBED_LEVEL * v2, &KEYBED, 0.002, fs);
+        self.keybed.trigger(patch.noise * patch.keybed_level * KEYBED_LEVEL * v2, &KEYBED, 0.002, fs);
     }
 
     /// 離鍵。ペダルが踏まれていればダンパーは降りない。
@@ -251,7 +255,7 @@ impl Voice {
         }
         self.key_down = false;
         // 鍵が上の止めに戻る音（ダンパーが降りたすぐ後）
-        self.key_return.trigger(patch.noise * KEY_RETURN_LEVEL, &KEY_RETURN, 0.035, fs);
+        self.key_return.trigger(patch.noise * patch.key_return_level * KEY_RETURN_LEVEL, &KEY_RETURN, 0.035, fs);
     }
 
     /// 32 サンプルごとの係数再計算（§2: 係数は 32 サンプルごと）
@@ -396,9 +400,13 @@ impl Voice {
         let f_ref = p.tension * p.wavenumber() / w1; // 1 m/s で打ったときの目安 [N]
         // ハンマーは弦の本数で等分している。打鍵直後は全弦が同相なので和は本数に比例し、
         // 持続部ではほぼ本数に依らない。その間をとって 1/√本数 で正規化する
-        self.out_gain = OUTPUT_LEVEL * stiffness_compensation(log_b) * register_gain(self.note) / f_ref
+        self.out_gain = OUTPUT_LEVEL * stiffness_compensation(log_b) * register_gain(self.register) / f_ref
             / (n_str as f32).sqrt();
-        self.knock_gain = KNOCK_LEVEL * (f1 / 261.6).max(1.0).powf(KNOCK_TREBLE_SLOPE) * patch.noise * self.out_gain;
+        self.knock_gain = KNOCK_LEVEL
+            * (f1 / 261.6).max(1.0).powf(KNOCK_TREBLE_SLOPE)
+            * patch.noise
+            * patch.knock_level
+            * self.out_gain;
         self.knock_rate = fs / 48_000.0;
         // 打点（x₀）はアグラフ側の端 x = 0 から測り、駒は反対側の端 x = L にある。
         // そこでのモード n の傾きは cos(nπ) = (−1)ⁿ 倍になる。この符号がないと、打撃が
@@ -452,7 +460,7 @@ impl Voice {
             let amplitude = (a2 / n_osc as f32).sqrt();
             let stiffness = p.tension / (p.length * xd * (1.0 - xd));
             self.rub_force = DAMPER_RUB * stiffness * amplitude * (261.6 / f1);
-            self.rub.trigger(patch.noise, 0.003, 0.03, 2500.0, fs);
+            self.rub.trigger(patch.noise * patch.damper_level, 0.003, 0.03, 2500.0, fs);
         }
 
         if self.hammer.is_active() {

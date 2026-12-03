@@ -1,9 +1,11 @@
 //! プラグインの画面（egui）。
 //!
-//! 上から: 見出しとメーター、倍音系列の表示、パラメータのノブ、鍵盤。
+//! 上から: 見出しとメーター、倍音系列の表示 / 微分音の入力（タブで切り替え）、
+//! パラメータのノブ、鍵盤。
 
 pub mod keyboard;
 pub mod knob;
+pub mod microtone;
 pub mod partials;
 
 use std::sync::atomic::Ordering;
@@ -18,9 +20,11 @@ use crate::params::VariablePianoParams;
 use crate::shared::SharedState;
 use keyboard::KeyboardState;
 use knob::knob;
+use microtone::MicrotoneState;
 
 pub const WIDTH: u32 = 900;
-pub const HEIGHT: u32 = 600;
+pub const HEIGHT: u32 = 720;
+const TOP_VIEW_HEIGHT: f32 = 150.0;
 
 const BACKGROUND: Color32 = Color32::from_rgb(28, 30, 36);
 const PANEL: Color32 = Color32::from_rgb(38, 41, 49);
@@ -29,24 +33,53 @@ const HAMMER: Color32 = Color32::from_rgb(255, 170, 80);
 const UNISON: Color32 = Color32::from_rgb(150, 220, 140);
 const BODY: Color32 = Color32::from_rgb(220, 140, 230);
 const OUTPUT: Color32 = Color32::from_rgb(230, 230, 230);
+const NOISE: Color32 = Color32::from_rgb(230, 200, 120);
+const SPACE: Color32 = Color32::from_rgb(140, 160, 255);
+const TUNING: Color32 = Color32::from_rgb(120, 220, 200);
+
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Tab {
+    #[default]
+    Partials,
+    Microtone,
+}
+
+#[derive(Default)]
+pub struct EditorState {
+    keys: KeyboardState,
+    tab: Tab,
+    micro: MicrotoneState,
+}
 
 pub fn default_state() -> Arc<EguiState> {
     EguiState::from_size(WIDTH, HEIGHT)
 }
 
 pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Option<Box<dyn Editor>> {
+    let build_params = params.clone();
     create_egui_editor(
         params.editor_state.clone(),
-        KeyboardState::default(),
-        |ctx, _| ctx.set_visuals(egui::Visuals::dark()),
-        move |ctx, setter, keys| {
+        EditorState::default(),
+        move |ctx, state| {
+            ctx.set_visuals(egui::Visuals::dark());
+            install_cjk_font(ctx);
+            state.micro.load(&build_params);
+        },
+        move |ctx, setter, state| {
             egui::CentralPanel::default()
                 .frame(egui::Frame::default().fill(BACKGROUND).inner_margin(12.0))
                 .show(ctx, |ui| {
                     header(ui, &shared);
                     ui.add_space(6.0);
-                    let note = shared.last_note.load(Ordering::Relaxed);
-                    partials::partial_view(ui, Vec2::new(ui.available_width(), 150.0), &params, note);
+                    tabs(ui, &mut state.tab);
+                    let size = Vec2::new(ui.available_width(), TOP_VIEW_HEIGHT);
+                    match state.tab {
+                        Tab::Partials => {
+                            let note = shared.last_note.load(Ordering::Relaxed);
+                            partials::partial_view(ui, size, &params, note);
+                        }
+                        Tab::Microtone => microtone::microtone_view(ui, size, &params, &shared, &mut state.micro),
+                    }
                     ui.add_space(8.0);
 
                     let p = &*params;
@@ -78,7 +111,29 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                             knob(ui, "Body", &p.body_size, setter, BODY);
                             knob(ui, "Body Mix", &p.body_mix, setter, BODY);
                             knob(ui, "Resonance", &p.resonance, setter, BODY);
-                            knob(ui, "Noise", &p.noise, setter, BODY);
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        group(ui, "SPACE", SPACE, |ui| {
+                            knob(ui, "Type", &p.space, setter, SPACE);
+                            knob(ui, "Mix", &p.space_mix, setter, SPACE);
+                            knob(ui, "Tail", &p.space_tail, setter, SPACE);
+                        });
+                        group(ui, "NOISE", NOISE, |ui| {
+                            knob(ui, "Noise", &p.noise, setter, NOISE).on_hover_text("Overall level of all noises");
+                            knob(ui, "Knock", &p.knock_level, setter, NOISE)
+                                .on_hover_text("Hammer blow heard through the case");
+                            knob(ui, "Keybed", &p.keybed_level, setter, NOISE)
+                                .on_hover_text("Key hitting the keybed when struck");
+                            knob(ui, "Key Return", &p.key_return_level, setter, NOISE)
+                                .on_hover_text("Key returning when released");
+                            knob(ui, "Damper", &p.damper_level, setter, NOISE)
+                                .on_hover_text("Damper felt rubbing the string when it lands");
+                        });
+                        group(ui, "TUNING", TUNING, |ui| {
+                            knob(ui, "A4 [Hz]", &p.tuning, setter, TUNING);
+                            fine_tuning(ui, &p.tuning, setter);
                         });
                         group(ui, "OUTPUT", OUTPUT, |ui| {
                             knob(ui, "Gain", &p.gain, setter, OUTPUT);
@@ -86,12 +141,85 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                     });
                     ui.add_space(10.0);
                     let height = ui.available_height().clamp(60.0, 110.0);
-                    keyboard::keyboard(ui, Vec2::new(ui.available_width(), height), &shared, keys);
+                    let micro = params.microtuning.read().map(|m| m.map()).unwrap_or(crate::patch::MicroMap::EQUAL);
+                    keyboard::keyboard(ui, Vec2::new(ui.available_width(), height), &shared, &mut state.keys, &micro);
                 });
             // メーターと鍵盤の表示を動かし続ける
             ctx.request_repaint();
         },
     )
+}
+
+fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+    ui.horizontal(|ui| {
+        for (t, name) in [(Tab::Partials, "Partials"), (Tab::Microtone, "Microtone")] {
+            let text = egui::RichText::new(name).size(12.0);
+            if ui.selectable_label(*tab == t, text).clicked() {
+                *tab = t;
+            }
+        }
+    });
+}
+
+/// A4 を 0.1 Hz 刻みで合わせる: 数値の欄（ドラッグか、クリックして打ち込む）と ± ボタン
+fn fine_tuning(ui: &mut egui::Ui, param: &FloatParam, setter: &ParamSetter) {
+    let set = |v: f32| {
+        let v = ((v * 10.0).round() / 10.0).clamp(crate::params::A4_MIN, crate::params::A4_MAX);
+        setter.begin_set_parameter(param);
+        setter.set_parameter(param, v);
+        setter.end_set_parameter(param);
+    };
+    ui.vertical(|ui| {
+        ui.add_space(14.0);
+        let mut v = param.value();
+        let drag = egui::DragValue::new(&mut v)
+            .speed(0.1)
+            .range(crate::params::A4_MIN..=crate::params::A4_MAX)
+            .fixed_decimals(1)
+            .suffix(" Hz");
+        if ui.add_sized(Vec2::new(78.0, 20.0), drag).changed() {
+            set(v);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if ui.add_sized(Vec2::new(38.0, 20.0), egui::Button::new("-0.1")).clicked() {
+                set(param.value() - 0.1);
+            }
+            if ui.add_sized(Vec2::new(38.0, 20.0), egui::Button::new("+0.1")).clicked() {
+                set(param.value() + 0.1);
+            }
+        });
+        if ui.add_sized(Vec2::new(78.0, 18.0), egui::Button::new("440.0").small()).clicked() {
+            set(440.0);
+        }
+    });
+}
+
+/// 日本語（微分音の入力欄）を表示できるよう、OS の日本語フォントを予備に足す。
+/// 見つからなければ何もしない（英数字だけで使える）
+fn install_cjk_font(ctx: &egui::Context) {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_owned());
+    let candidates = [
+        format!("{windir}\\Fonts\\meiryo.ttc"),
+        format!("{windir}\\Fonts\\YuGothM.ttc"),
+        format!("{windir}\\Fonts\\msgothic.ttc"),
+        "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc".to_owned(),
+        "/System/Library/Fonts/Hiragino Sans GB.ttc".to_owned(),
+        "/Library/Fonts/Arial Unicode.ttf".to_owned(),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_owned(),
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc".to_owned(),
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc".to_owned(),
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_owned(),
+    ];
+    let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("cjk".to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts.families.entry(family).or_default().push("cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
 }
 
 fn group(ui: &mut egui::Ui, title: &str, color: Color32, add: impl FnOnce(&mut egui::Ui)) {

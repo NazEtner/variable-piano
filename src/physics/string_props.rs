@@ -58,7 +58,12 @@ fn piecewise(note: f32, a36: f32, a60: f32, a96: f32) -> f32 {
 impl StringProps {
     /// `hardness` 0…1（0.5 が標準）、`hammer_scale` はハンマー質量の倍率。
     pub fn new(note: u8, hardness: f32, hammer_scale: f32) -> Self {
-        let f1 = note_to_hz(note);
+        Self::at(note as f32, 440.0, hardness, hammer_scale)
+    }
+
+    /// 高さ `pitch`（MIDI ノート番号の単位、端数可）、A4 = `a4` Hz の弦
+    pub fn at(pitch: f32, a4: f32, hardness: f32, hammer_scale: f32) -> Self {
+        let f1 = crate::patch::pitch_to_hz(pitch, a4);
         let rel = 261.6 / f1;
 
         let length = (0.62 * rel.powf(0.85)).clamp(0.05, 2.0);
@@ -75,7 +80,7 @@ impl StringProps {
         let ea = STEEL_YOUNG * core_area;
         let longitudinal_f1 = (STEEL_YOUNG / STEEL_DENSITY).sqrt() / (2.0 * length);
 
-        let n = note as f32;
+        let n = pitch;
         let hammer_mass = 2.97e-3 * rel.powf(0.4) * hammer_scale;
         // 測定値（静的な押し込み試験）より指数 p を FELT_P_EXTRA だけ大きくし、
         // 典型的な圧縮量 FELT_REF_COMPRESSION での力が FELT_K_SCALE 倍になるよう K を合わせる。

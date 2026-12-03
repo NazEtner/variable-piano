@@ -9,7 +9,8 @@ use nih_plug_egui::egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui
 
 use crate::params::VariablePianoParams;
 use crate::physics::dispersion;
-use crate::physics::string_props::note_to_hz;
+use crate::microtone::pitch_name;
+use crate::patch::{pitch_to_hz, MicroMap};
 use crate::voice::modes::MAX_MODES;
 
 const F_LO: f32 = 20.0;
@@ -50,8 +51,12 @@ pub fn partial_view(ui: &mut Ui, size: Vec2, params: &VariablePianoParams, note:
     let mute = Rect::from_min_max(Pos2::new(x_of(F_MUTE), plot.top()), plot.max);
     painter.rect_filled(mute, 0.0, Color32::from_rgba_unmultiplied(120, 40, 40, 40));
 
-    let f1 = note_to_hz(note);
-    let log_b = params.stiffness.value() + params.stiffness_tracking.value() * dispersion::key_log_b_offset(note);
+    // 微分音・A4 の設定込みの高さ
+    let map = params.microtuning.read().map(|m| m.map()).unwrap_or(MicroMap::EQUAL);
+    let pitch = map.pitch(note);
+    let f1 = pitch_to_hz(pitch, params.tuning.value());
+    let log_b = params.stiffness.value()
+        + params.stiffness_tracking.value() * dispersion::key_log_b_offset(pitch.round() as u8);
     let b = 10f32.powf(log_b);
     let clamp = params.clamp.value();
     let x0 = params.strike_pos.value();
@@ -84,7 +89,8 @@ pub fn partial_view(ui: &mut Ui, size: Vec2, params: &VariablePianoParams, note:
         painter.circle_filled(Pos2::new(x, top), 2.5, color);
     }
 
-    let mut info = format!("{}   f1 = {:.1} Hz   B = {:.1e}", note_name(note), f1, b);
+    let name = if pitch == note as f32 { note_name(note) } else { format!("key {} = {}", note_name(note), pitch_name(pitch)) };
+    let mut info = format!("{}   f1 = {:.1} Hz   B = {:.1e}", name, f1, b);
     if let Some(c) = cents10 {
         info += &format!("   partial 10: {:+.0} cent from harmonic", c);
     }

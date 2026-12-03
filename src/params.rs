@@ -1,16 +1,24 @@
 //! ホストに見せるパラメータ（docs/DESIGN.md §1「パラメータ対応」, §3.3 のパラメータ案）。
 
+use std::sync::{Arc, RwLock};
+
 use nih_plug::prelude::*;
 
+use crate::microtone::MicroTuning;
 use crate::patch::Patch;
+use crate::space::SpaceKind;
 
 const SMOOTH_MS: f32 = 30.0;
 
 #[derive(Params)]
 pub struct VariablePianoParams {
     /// 画面の大きさ（プロジェクトに保存される）
-    #[persist = "editor-state"]
-    pub editor_state: std::sync::Arc<nih_plug_egui::EguiState>,
+    /// （v0.3 で画面が大きくなったので、古い大きさを読まないようキーを変えた）
+    #[persist = "editor-state-v2"]
+    pub editor_state: Arc<nih_plug_egui::EguiState>,
+    /// 微分音の設定（GUI が書き、音声側は try_read で読む）
+    #[persist = "microtuning"]
+    pub microtuning: Arc<RwLock<MicroTuning>>,
 
     // --- 弦 ---
     #[id = "stiff"]
@@ -55,13 +63,69 @@ pub struct VariablePianoParams {
     pub resonance: FloatParam,
     #[id = "noise"]
     pub noise: FloatParam,
+    // 雑音の種類ごとの音量（0 % で鳴らさない）
+    #[id = "knock"]
+    pub knock_level: FloatParam,
+    #[id = "keybed"]
+    pub keybed_level: FloatParam,
+    #[id = "keyret"]
+    pub key_return_level: FloatParam,
+    #[id = "damprub"]
+    pub damper_level: FloatParam,
 
+    // --- 空間系 ---
+    #[id = "space"]
+    pub space: EnumParam<SpaceParam>,
+    #[id = "spacemix"]
+    pub space_mix: FloatParam,
+    #[id = "spacetail"]
+    pub space_tail: FloatParam,
+
+    /// A4 の周波数 [Hz]（0.1 Hz 刻み）
+    #[id = "a4"]
+    pub tuning: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
 }
 
+/// 空間系の種類（ホストに見せる名前）
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceParam {
+    Off,
+    Room,
+    Chamber,
+    Hall,
+    Plate,
+    Church,
+}
+
+impl SpaceParam {
+    pub fn kind(self) -> SpaceKind {
+        match self {
+            SpaceParam::Off => SpaceKind::Off,
+            SpaceParam::Room => SpaceKind::Room,
+            SpaceParam::Chamber => SpaceKind::Chamber,
+            SpaceParam::Hall => SpaceKind::Hall,
+            SpaceParam::Plate => SpaceKind::Plate,
+            SpaceParam::Church => SpaceKind::Church,
+        }
+    }
+}
+
+pub const A4_MIN: f32 = 400.0;
+pub const A4_MAX: f32 = 480.0;
+
 fn unit(name: &str, default: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
+        .with_unit(" %")
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
+/// 0 … 200 %（1 が標準）
+fn level(name: &str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 2.0 })
         .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
         .with_unit(" %")
         .with_value_to_string(formatters::v2s_f32_percentage(0))
@@ -84,10 +148,11 @@ impl Default for VariablePianoParams {
         let d = Patch::default();
         Self {
             editor_state: crate::editor::default_state(),
+            microtuning: Arc::new(RwLock::new(MicroTuning::default())),
             stiffness: FloatParam::new("Stiffness", d.log_b, FloatRange::Linear { min: -6.0, max: 3.0 })
                 .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
-                .with_value_to_string(std::sync::Arc::new(|v| format!("B(C4) = {:.1e}", 10f32.powf(v))))
-                .with_string_to_value(std::sync::Arc::new(|s| {
+                .with_value_to_string(Arc::new(|v| format!("B(C4) = {:.1e}", 10f32.powf(v))))
+                .with_string_to_value(Arc::new(|s| {
                     let s = s.trim().trim_start_matches("B").trim_start_matches("(C4)").trim_start_matches([' ', '=']);
                     s.parse::<f32>().ok().filter(|b| *b > 0.0).map(|b| b.log10())
                 })),
@@ -125,6 +190,29 @@ impl Default for VariablePianoParams {
             body_mix: unit("Body Mix", d.body_mix),
             resonance: unit("Resonance", d.resonance),
             noise: unit("Noise", d.noise),
+            knock_level: level("Knock Noise", d.knock_level),
+            keybed_level: level("Keybed Noise", d.keybed_level),
+            key_return_level: level("Key Return Noise", d.key_return_level),
+            damper_level: level("Damper Noise", d.damper_level),
+
+            space: EnumParam::new("Space", SpaceParam::Off),
+            space_mix: unit("Space Mix", d.space_mix),
+            space_tail: FloatParam::new(
+                "Space Tail",
+                d.space_size,
+                FloatRange::Skewed { min: 0.5, max: 2.0, factor: FloatRange::skew_factor(-1.0) },
+            )
+            .with_unit(" x")
+            .with_value_to_string(formatters::v2s_f32_rounded(2)),
+
+            // 打鍵のときの値で弦の高さが決まるので、スムーザーは要らない
+            tuning: FloatParam::new("Tuning A4", d.a4, FloatRange::Linear { min: A4_MIN, max: A4_MAX })
+                .with_step_size(0.1)
+                .with_unit(" Hz")
+                .with_value_to_string(Arc::new(|v| format!("{v:.1}")))
+                .with_string_to_value(Arc::new(|s| {
+                    s.trim().trim_end_matches("Hz").trim().parse::<f32>().ok()
+                })),
 
             gain: FloatParam::new(
                 "Gain",
@@ -166,6 +254,16 @@ impl VariablePianoParams {
             body_mix: s(&self.body_mix),
             resonance: s(&self.resonance),
             noise: s(&self.noise),
+            knock_level: s(&self.knock_level),
+            keybed_level: s(&self.keybed_level),
+            key_return_level: s(&self.key_return_level),
+            damper_level: s(&self.damper_level),
+            a4: self.tuning.value(),
+            // 微分音はプラグイン側で RwLock から読んで入れる
+            micro: crate::patch::MicroMap::EQUAL,
+            space: self.space.value().kind(),
+            space_mix: s(&self.space_mix),
+            space_size: self.space_tail.value(),
             gain: s(&self.gain),
         }
     }

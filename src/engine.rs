@@ -4,6 +4,7 @@ pub mod allocator;
 
 use crate::body::{soundboard::Soundboard, sympathetic::Sympathetic};
 use crate::patch::Patch;
+use crate::space::Reverb;
 use allocator::VoicePool;
 
 /// 係数を再計算する間隔（docs/DESIGN.md §2）
@@ -16,6 +17,7 @@ pub struct Engine {
     pool: VoicePool,
     sympathetic: Sympathetic,
     soundboard: Soundboard,
+    reverb: Reverb,
     sustain: bool,
     keys_down: [bool; 128],
     bridge: [f32; BLOCK],
@@ -30,6 +32,7 @@ impl Engine {
             pool: VoicePool::new(MAX_VOICES),
             sympathetic: Sympathetic::new(),
             soundboard: Soundboard::new(sample_rate),
+            reverb: Reverb::new(sample_rate),
             sustain: false,
             keys_down: [false; 128],
             bridge: [0.0; BLOCK],
@@ -45,6 +48,7 @@ impl Engine {
         self.pool.kill_all();
         self.sympathetic.reset();
         self.soundboard.reset();
+        self.reverb.reset();
         self.sustain = false;
         self.keys_down = [false; 128];
     }
@@ -135,5 +139,8 @@ impl Engine {
         self.soundboard.configure(patch.body_size);
         self.soundboard
             .render(&self.bridge[..n], &self.body[..n], patch.body_mix, patch.gain, left, right);
+
+        self.reverb.configure(patch.space, patch.space_size);
+        self.reverb.process(left, right, patch.space_mix);
     }
 }

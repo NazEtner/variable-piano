@@ -8,7 +8,7 @@
 use std::f32::consts::TAU;
 
 use crate::patch::Patch;
-use crate::physics::{damping, dispersion, string_props::note_to_hz};
+use crate::physics::{damping, dispersion};
 
 const LOWEST: u8 = 21;
 const N_KEYS: usize = 88;
@@ -64,7 +64,7 @@ impl Sympathetic {
         let mut energy = 0.0;
         for key in 0..N_KEYS {
             let note = LOWEST as usize + key;
-            let f1 = note_to_hz(note as u8);
+            let f1 = patch.hz(note as u8);
             let b = 10f32.powf(patch.log_b_for(note as u8));
             let free = undamped[note] && !sounding[note];
             let sigma1 = if free {

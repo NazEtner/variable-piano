@@ -1,5 +1,7 @@
 //! DSP が読むパラメータのスナップショット（プラグインの枠組みから切り離した素の値）。
 
+use crate::space::SpaceKind;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Patch {
     /// C4 での log₁₀ B（−6 … +3）
@@ -36,17 +38,84 @@ pub struct Patch {
     pub body_mix: f32,
     /// 共鳴弦 0 … 1
     pub resonance: f32,
-    /// 打鍵音・ダンパー音 0 … 1
+    /// 打鍵音・ダンパー音の全体の量 0 … 1
     pub noise: f32,
+    /// 雑音の種類ごとの音量（0 … 2、1 が標準。どれも `noise` に掛ける）:
+    /// ハンマーの力が筐体を叩く音、鍵が棚板に当たる音、離した鍵が戻る音、ダンパーが弦を擦る音
+    pub knock_level: f32,
+    pub keybed_level: f32,
+    pub key_return_level: f32,
+    pub damper_level: f32,
+    /// A4 の周波数 [Hz]
+    pub a4: f32,
+    /// 微分音: 鍵 → 高さの割り当て
+    pub micro: MicroMap,
+    /// 空間系の種類・混ぜる量 0 … 1・大きさ（残響時間の倍率）
+    pub space: SpaceKind,
+    pub space_mix: f32,
+    pub space_size: f32,
     /// 出力ゲイン（線形）
     pub gain: f32,
 }
 
 impl Patch {
-    /// 鍵 `note` の log₁₀ B
+    /// 鍵 `note` の log₁₀ B（微分音のときは、実際に鳴る高さに近い鍵の値）
     pub fn log_b_for(&self, note: u8) -> f32 {
-        self.log_b + self.stiffness_tracking * crate::physics::dispersion::key_log_b_offset(note)
+        self.log_b + self.stiffness_tracking * crate::physics::dispersion::key_log_b_offset(self.register(note))
     }
+
+    /// 鍵 `note` が鳴らす高さ（MIDI ノート番号の単位。微分音では端数になる）
+    pub fn pitch(&self, note: u8) -> f32 {
+        self.micro.pitch(note)
+    }
+
+    /// 鍵 `note` の基音 [Hz]
+    pub fn hz(&self, note: u8) -> f32 {
+        pitch_to_hz(self.pitch(note), self.a4)
+    }
+
+    /// 鍵 `note` が鳴らす高さにいちばん近い鍵（音域で変わる物理量を選ぶのに使う）
+    pub fn register(&self, note: u8) -> u8 {
+        self.pitch(note).round() as u8
+    }
+}
+
+/// 微分音の鍵の割り当て。高さ `anchor` から 1 鍵ごとに `step` 半音ずつ並べる
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MicroMap {
+    /// 初めの音の高さ（MIDI ノート番号の単位）
+    pub anchor: f32,
+    /// 1 鍵あたりの音程 [半音]（1 = 普通の 12 平均律）
+    pub step: f32,
+    /// `None`: 鍵盤全体を並べ直す（鍵 `anchor` が高さ `anchor`）。
+    /// `Some((first, count))`: 鍵 `first` から `count` 個にだけ並べ、ほかの鍵は 12 平均律のまま
+    pub keys: Option<(u8, u8)>,
+}
+
+impl MicroMap {
+    /// 普通の 12 平均律
+    pub const EQUAL: Self = Self { anchor: 60.0, step: 1.0, keys: None };
+
+    /// 鍵 `note` の高さ（MIDI ノート番号の単位）
+    pub fn pitch(&self, note: u8) -> f32 {
+        let n = note as f32;
+        let p = match self.keys {
+            None => self.anchor + (n - self.anchor) * self.step,
+            Some((first, _)) if self.is_mapped(note) => self.anchor + (note - first) as f32 * self.step,
+            Some(_) => n,
+        };
+        p.clamp(0.0, 127.0)
+    }
+
+    /// 微分音を割り当てた鍵か（鍵盤全体を並べ直すときは、どの鍵も違う）
+    pub fn is_mapped(&self, note: u8) -> bool {
+        self.keys.is_some_and(|(first, count)| note >= first && (note as u16) < first as u16 + count as u16)
+    }
+}
+
+/// MIDI ノート番号の単位の高さ → 周波数 [Hz]
+pub fn pitch_to_hz(pitch: f32, a4: f32) -> f32 {
+    a4 * 2f32.powf((pitch - 69.0) / 12.0)
 }
 
 impl Default for Patch {
@@ -70,6 +139,15 @@ impl Default for Patch {
             body_mix: 0.7,
             resonance: 0.3,
             noise: 0.3,
+            knock_level: 1.0,
+            keybed_level: 1.0,
+            key_return_level: 1.0,
+            damper_level: 1.0,
+            a4: 440.0,
+            micro: MicroMap::EQUAL,
+            space: SpaceKind::Off,
+            space_mix: 0.25,
+            space_size: 1.0,
             gain: 1.0,
         }
     }
