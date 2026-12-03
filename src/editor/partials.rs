@@ -43,7 +43,7 @@ pub fn partial_view(ui: &mut Ui, size: Vec2, params: &VariablePianoParams, note:
         (2000.0, "2k"), (5000.0, "5k"), (10_000.0, "10k")]
     {
         let x = x_of(f);
-        painter.line_segment([Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], Stroke::new(1.0, Color32::from_gray(38)));
+        painter.line_segment([Pos2::new(x, plot.top()), Pos2::new(x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_gray(38)));
         painter.text(Pos2::new(x, plot.bottom() + 9.0), Align2::CENTER_CENTER, label, FontId::proportional(9.5), Color32::from_gray(110));
     }
     // ミュートされる帯域
@@ -60,7 +60,7 @@ pub fn partial_view(ui: &mut Ui, size: Vec2, params: &VariablePianoParams, note:
     let mut n = 1;
     while (n as f32) * f1 < F_HI {
         let x = x_of(n as f32 * f1);
-        painter.line_segment([Pos2::new(x, plot.bottom() - 6.0), Pos2::new(x, plot.bottom())], Stroke::new(1.0, Color32::from_gray(90)));
+        painter.line_segment([Pos2::new(x, plot.bottom() - 6.0), Pos2::new(x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_gray(90)));
         n += 1;
     }
 
@@ -80,7 +80,7 @@ pub fn partial_view(ui: &mut Ui, size: Vec2, params: &VariablePianoParams, note:
         let top = plot.bottom() - plot.height() * (0.04 + 0.96 * weight);
         let color = mix(STRING_COLOR, BAR_COLOR, e / (t + e));
         let color = if f >= F_MUTE { color.gamma_multiply(0.3) } else { color };
-        painter.line_segment([Pos2::new(x, plot.bottom()), Pos2::new(x, top)], Stroke::new(2.0, color));
+        painter.line_segment([Pos2::new(x, plot.bottom()), Pos2::new(x, top)], Stroke::new(2.0_f32, color));
         painter.circle_filled(Pos2::new(x, top), 2.5, color);
     }
 

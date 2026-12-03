@@ -86,7 +86,7 @@ pub fn keyboard(ui: &mut Ui, size: Vec2, shared: &SharedState, state: &mut Keybo
     for note in (LOWEST..=HIGHEST).filter(|&n| !is_black(n)) {
         let r = layout.key_rect(note);
         painter.rect_filled(r.shrink(0.5), 2.0, fill(note, Color32::from_gray(232)));
-        painter.rect_stroke(r, 2.0, Stroke::new(1.0, Color32::from_gray(40)), StrokeKind::Inside);
+        painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, Color32::from_gray(40)), StrokeKind::Inside);
         if note % 12 == 0 {
             painter.text(
                 Pos2::new(r.center().x, r.bottom() - 8.0),

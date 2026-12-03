@@ -52,7 +52,11 @@ jobs:
 
       - name: Clippy
         if: runner.os == 'Linux'
-        run: cargo clippy --release --workspace --all-targets -- -D warnings
+        # nih_export_vst3! が展開する vst3-com のマクロに末尾のセミコロンがあり、新しい rustc が警告する。
+        # 依存側の問題なので許可する（この lint は Rust 1.95 にはなく、コードに書くと古い rustc では unknown lint で失敗する）
+        run: >-
+          cargo clippy --release --workspace --all-targets --
+          -D warnings -A semicolon-in-expressions-from-non-local-macros
 
       - name: Bundle VST3 / CLAP and build standalone
         run: |
