@@ -1,6 +1,6 @@
 [package]
 name = "variable_piano"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Piano synth whose string stiffness morphs continuously from an ideal string to a rigid bar"
 # nih-plug の VST3 ラッパーは GPLv3 の vst3-sys に依存するため（docs/DESIGN.md §6）
@@ -20,6 +20,8 @@ path = "src/bin/standalone.rs"
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs", "standalone"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 num-complex = "0.4"
+# スタンドアロン版で、出力デバイスの今のサンプルレートを調べる（nih-plug が使うのと同じ版）
+cpal = "0.15"
 
 [profile.release]
 lto = "thin"

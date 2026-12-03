@@ -1,7 +1,7 @@
 //! プラグインホストなしで音を WAV に書き出す確認用ツール。
 //!
 //! ```text
-//! cargo run --release --example render -- [出力.wav] [log10 B]
+//! cargo run --release --example render -- [出力.wav] [log10 B] [サンプルレート]
 //! ```
 //! 低音から高音までの単音、和音（ペダルあり）、強弱の比較を順に鳴らし、
 //! 区間ごとのピーク・RMS とリアルタイム比を表示する。
@@ -12,9 +12,8 @@ use std::time::Instant;
 use variable_piano::engine::Engine;
 use variable_piano::patch::Patch;
 
-const FS: f32 = 48_000.0;
-
 struct Renderer {
+    fs: f32,
     engine: Engine,
     patch: Patch,
     left: Vec<f32>,
@@ -23,7 +22,7 @@ struct Renderer {
 
 impl Renderer {
     fn run(&mut self, seconds: f32) -> (f32, f32) {
-        let n = (seconds * FS) as usize;
+        let n = (seconds * self.fs) as usize;
         let start = self.left.len();
         let mut l = vec![0.0; 512];
         let mut r = vec![0.0; 512];
@@ -42,7 +41,7 @@ impl Renderer {
     }
 }
 
-fn write_wav(path: &str, left: &[f32], right: &[f32]) -> std::io::Result<()> {
+fn write_wav(path: &str, fs: u32, left: &[f32], right: &[f32]) -> std::io::Result<()> {
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
     let n = left.len() as u32;
     let data_len = n * 4;
@@ -52,8 +51,8 @@ fn write_wav(path: &str, left: &[f32], right: &[f32]) -> std::io::Result<()> {
     f.write_all(&16u32.to_le_bytes())?;
     f.write_all(&1u16.to_le_bytes())?; // PCM
     f.write_all(&2u16.to_le_bytes())?;
-    f.write_all(&(FS as u32).to_le_bytes())?;
-    f.write_all(&(FS as u32 * 4).to_le_bytes())?;
+    f.write_all(&fs.to_le_bytes())?;
+    f.write_all(&(fs * 4).to_le_bytes())?;
     f.write_all(&4u16.to_le_bytes())?;
     f.write_all(&16u16.to_le_bytes())?;
     f.write_all(b"data")?;
@@ -86,7 +85,8 @@ fn main() {
         patch.log_b = b;
     }
 
-    let mut r = Renderer { engine: Engine::new(FS), patch, left: Vec::new(), right: Vec::new() };
+    let fs: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(48_000.0);
+    let mut r = Renderer { fs, engine: Engine::new(fs), patch, left: Vec::new(), right: Vec::new() };
     let t0 = Instant::now();
     let mut audio_secs = 0.0;
     let mut report = |name: &str, (peak, rms): (f32, f32), secs: f32| {
@@ -137,6 +137,6 @@ fn main() {
     println!("rendered {audio_secs:.1} s of audio in {elapsed:.2} s ({:.1}x realtime)", audio_secs / elapsed);
     let bad = r.left.iter().chain(&r.right).any(|x| !x.is_finite());
     println!("non-finite samples: {bad}");
-    write_wav(&path, &r.left, &r.right).expect("write wav");
+    write_wav(&path, fs as u32, &r.left, &r.right).expect("write wav");
     println!("wrote {path}");
 }
