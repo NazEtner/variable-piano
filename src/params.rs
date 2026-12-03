@@ -45,6 +45,14 @@ pub struct VariablePianoParams {
     // --- 複数弦・駒 ---
     #[id = "unison"]
     pub unison: IntParam,
+    /// 弦が 2 本・3 本になる最初の鍵
+    #[id = "bichord"]
+    pub bichord_from: IntParam,
+    #[id = "trichord"]
+    pub trichord_from: IntParam,
+    /// ダンパーがなくなる最初の鍵（NO_DAMPERS_OFF で全部の鍵にダンパー）
+    #[id = "nodamper"]
+    pub undamped_from: IntParam,
     #[id = "detune"]
     pub detune: FloatParam,
     #[id = "bridge"]
@@ -84,6 +92,9 @@ pub struct VariablePianoParams {
     /// A4 の周波数 [Hz]（0.1 Hz 刻み）
     #[id = "a4"]
     pub tuning: FloatParam,
+    /// ストレッチチューニングの量
+    #[id = "stretch"]
+    pub stretch: FloatParam,
     #[id = "gain"]
     pub gain: FloatParam,
 }
@@ -112,6 +123,12 @@ impl SpaceParam {
     }
 }
 
+/// 鍵を選ぶパラメータの範囲（88 鍵）
+const KEY_LOW: i32 = 21;
+const KEY_HIGH: i32 = 108;
+/// 「ダンパーのない鍵」をなくす値（鍵盤の上の端の一つ上）
+const NO_DAMPERS_OFF: i32 = KEY_HIGH + 1;
+
 pub const A4_MIN: f32 = 400.0;
 pub const A4_MAX: f32 = 480.0;
 
@@ -130,6 +147,13 @@ fn level(name: &str, default: f32) -> FloatParam {
         .with_unit(" %")
         .with_value_to_string(formatters::v2s_f32_percentage(0))
         .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
+/// 鍵（音名で表示・入力する）
+fn key(name: &str, default: u8, min: i32, max: i32) -> IntParam {
+    IntParam::new(name, default as i32, IntRange::Linear { min, max })
+        .with_value_to_string(Arc::new(crate::microtone::note_name))
+        .with_string_to_value(Arc::new(|s| crate::microtone::parse_key(s).map(|k| k as i32)))
 }
 
 fn seconds(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
@@ -178,6 +202,27 @@ impl Default for VariablePianoParams {
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
 
             unison: IntParam::new("Unison", d.unison as i32, IntRange::Linear { min: 1, max: 3 }),
+            bichord_from: key("2 Strings From", d.bichord_from, KEY_LOW, KEY_HIGH),
+            trichord_from: key("3 Strings From", d.trichord_from, KEY_LOW, KEY_HIGH),
+            undamped_from: IntParam::new(
+                "No Dampers From",
+                d.undamped_from as i32,
+                IntRange::Linear { min: 60, max: NO_DAMPERS_OFF },
+            )
+            .with_value_to_string(Arc::new(|v| {
+                if v >= NO_DAMPERS_OFF {
+                    "None".to_owned()
+                } else {
+                    crate::microtone::note_name(v)
+                }
+            }))
+            .with_string_to_value(Arc::new(|s| {
+                if s.trim().eq_ignore_ascii_case("none") {
+                    Some(NO_DAMPERS_OFF)
+                } else {
+                    crate::microtone::parse_key(s).map(|k| k as i32)
+                }
+            })),
             detune: FloatParam::new("Detune", d.detune_cents, FloatRange::Linear { min: 0.0, max: 10.0 })
                 .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
                 .with_unit(" ct")
@@ -214,6 +259,11 @@ impl Default for VariablePianoParams {
                     s.trim().trim_end_matches("Hz").trim().parse::<f32>().ok()
                 })),
 
+            stretch: FloatParam::new("Stretch", d.stretch, FloatRange::Linear { min: 0.0, max: 2.0 })
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+
             gain: FloatParam::new(
                 "Gain",
                 util::db_to_gain(0.0),
@@ -246,6 +296,13 @@ impl VariablePianoParams {
             hf_damp: s(&self.hf_damping),
             release: s(&self.release),
             unison: self.unison.value() as usize,
+            bichord_from: self.bichord_from.value() as u8,
+            trichord_from: self.trichord_from.value() as u8,
+            undamped_from: if self.undamped_from.value() >= NO_DAMPERS_OFF {
+                u8::MAX
+            } else {
+                self.undamped_from.value() as u8
+            },
             detune_cents: s(&self.detune),
             bridge_coupling: s(&self.bridge_coupling),
             polarization: s(&self.polarization),
@@ -259,6 +316,10 @@ impl VariablePianoParams {
             key_return_level: s(&self.key_return_level),
             damper_level: s(&self.damper_level),
             a4: self.tuning.value(),
+            // 打鍵のときの値で弦の高さが決まるので、スムーザーは要らない
+            stretch: self.stretch.value(),
+            // 表はエンジンが作る
+            stretch_table: Default::default(),
             // 微分音はプラグイン側で RwLock から読んで入れる
             micro: crate::patch::MicroMap::EQUAL,
             space: self.space.value().kind(),

@@ -91,17 +91,28 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                             knob(ui, "Decay", &p.decay, setter, STRING);
                             knob(ui, "HF Damp", &p.hf_damping, setter, STRING);
                             knob(ui, "Release", &p.release, setter, STRING);
+                            knob(ui, "No Damper", &p.undamped_from, setter, STRING)
+                                .on_hover_text("Keys from here up have no dampers and ring on after release");
                         });
                         group(ui, "HAMMER", HAMMER, |ui| {
                             knob(ui, "Strike Pos", &p.strike_pos, setter, HAMMER);
                             knob(ui, "Hardness", &p.hardness, setter, HAMMER);
                             knob(ui, "Mass", &p.hammer_mass, setter, HAMMER);
                         });
+                        // 下の段は TUNING の Stretch で幅いっぱいなので、出力はここに置く
+                        group(ui, "OUTPUT", OUTPUT, |ui| {
+                            knob(ui, "Gain", &p.gain, setter, OUTPUT);
+                        });
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         group(ui, "UNISON & BRIDGE", UNISON, |ui| {
-                            knob(ui, "Unison", &p.unison, setter, UNISON);
+                            knob(ui, "Unison", &p.unison, setter, UNISON)
+                                .on_hover_text("Maximum number of strings per key");
+                            knob(ui, "2 Str From", &p.bichord_from, setter, UNISON)
+                                .on_hover_text("Lowest key with two strings (keys below have one)");
+                            knob(ui, "3 Str From", &p.trichord_from, setter, UNISON)
+                                .on_hover_text("Lowest key with three strings");
                             knob(ui, "Detune", &p.detune, setter, UNISON);
                             knob(ui, "Bridge", &p.bridge_coupling, setter, UNISON);
                             knob(ui, "Polariz.", &p.polarization, setter, UNISON);
@@ -133,10 +144,9 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                         });
                         group(ui, "TUNING", TUNING, |ui| {
                             knob(ui, "A4 [Hz]", &p.tuning, setter, TUNING);
+                            knob(ui, "Stretch", &p.stretch, setter, TUNING)
+                                .on_hover_text("Stretched octaves that follow the string inharmonicity (0 % = equal temperament)");
                             fine_tuning(ui, &p.tuning, setter);
-                        });
-                        group(ui, "OUTPUT", OUTPUT, |ui| {
-                            knob(ui, "Gain", &p.gain, setter, OUTPUT);
                         });
                     });
                     ui.add_space(10.0);

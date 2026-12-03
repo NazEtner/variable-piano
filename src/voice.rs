@@ -15,6 +15,7 @@ use crate::physics::{bridge, damping, dispersion, string_props::StringProps};
 use crate::util::rng::{hash_bipolar, Rng};
 use hammer::Hammer;
 use modes::{ModeBank, MAX_MODES, MAX_OSC, MAX_STRINGS};
+use crate::body::frame::{FrameBody, N_DRIVES};
 use noise::{DamperRub, Thud, KEYBED, KEY_RETURN};
 use tension::TensionMod;
 
@@ -53,6 +54,23 @@ const INHARMONICITY_SPREAD: f32 = 0.01;
 /// 部分音ごとにずれ方が不規則に変わる。非調和性のばらつきだけでは、ずれが次数に対して
 /// 滑らかに変わるので、うなりの谷が双曲線状に掃いていくのが残る
 const PARTIAL_DETUNE_SPREAD: f32 = 0.25;
+/// C5 から上で弦どうしのずれを Detune の何倍にするか（C4 は 1 倍、その間は滑らかにつなぐ）。
+/// cent で同じずれだと Hz では高音ほど広がるが、それでも足りない: 0.2 cent では C5 の弦どうしの
+/// ずれが 0.06 Hz で、うなりの 1 周期が十数秒かかる。鳴っている間に揺れが出ず、部分音がどれも
+/// 同じ速さの指数関数で減っていく（加算合成のような音）。C5〜C6 で約 1 cent にすると、包絡の起伏と
+/// 二段減衰が実録音の C4・C6 と同じくらいになった。C4 以下は、ずれを広げると部分音の多い音で
+/// うなりの谷が掃いていくように聞こえるので、Detune の値のままにする
+const DETUNE_TREBLE_SCALE: f32 = 5.0;
+/// 打鍵ごとのばらつき（上の鍵ごとに決まったばらつきに足す）。同じ鍵を同じ強さで連打しても
+/// 毎回少しずつ違う音にする（全く同じ音が続くと、サンプル音源の連打のように機械的に聞こえる）。
+/// 弦ごとのハンマーの当たる速さ（割合）、打点（打点に対する割合）、水平偏波への入り方（割合）
+const STRIKE_VARIATION_VELOCITY: f32 = 0.06;
+const STRIKE_VARIATION_POS: f32 = 0.015;
+const STRIKE_VARIATION_POL: f32 = 0.3;
+/// 弦の本数ごとの音量の補正 [dB]（1, 2, 3 本）。1/√本数 の正規化だけでは、1 本の弦は 3 本より
+/// 5.5 dB、2 本は 0.8 dB 小さかった（ハンマーの質量の分け方と、弦どうしの結合の違い）。
+/// 弦の本数が変わる鍵（F1 → F#1 など）で音量の段がつかないよう、測った差を戻す
+const STRING_COUNT_GAIN_DB: [f32; MAX_STRINGS] = [5.5, 0.8, 0.0];
 /// 出力への寄与がこれ（約 −114 dB）を下回ったモードは計算しない
 const LIVE_MODE_THRESHOLD: f32 = 2e-6;
 /// ダンパーのフェルトが弦に触れる位置（弦長に対する割合、アグラフ側から）
@@ -67,12 +85,17 @@ const DAMPER_RUB: f32 = 0.3;
 /// 打鍵時の筐体へのノック（ハンマーの力）の大きさ（Noise = 1 のとき、弦の音に対する比）。
 /// 打鍵の雑音はほぼ聞こえない程度がよい（実録音の値まで上げると、曲では打鍵音が目立ちすぎた）
 const KNOCK_LEVEL: f32 = 0.05;
-/// C4 より上でノックを大きくする傾き（f₁ の比のべき）。高音は弦の音が小さく短いので、
-/// 実物では打撃音（響板と枠が鳴る「コツ」）の割合が大きい
-const KNOCK_TREBLE_SLOPE: f32 = 0.25;
-/// ノックの高い「コツ」の大きさ。力が急に変わるほど大きい、広い帯域の雑音として入れる
-/// （衝撃がアクションや枠を伝わる音。力そのものは滑らかなので、それだけでは高域が出ない）
+/// C4 より上でノックを大きくする傾き（f₁ の比のべき、実録音で確かめた C6 で頭打ち）。高音は弦の音が小さく短いので、
+/// 実物では打撃音（響板と枠が鳴る「ゴン」「コツ」）の割合が大きい。実録音の C6 は打鍵直後 60 ms の
+/// 部分音の間（150 Hz〜2 kHz）に、C4 の傾きのままの合成音より 8〜15 dB 多くの音を含んでいた
+const KNOCK_TREBLE_SLOPE: f32 = 2.25;
+/// ノックの高い「コツ」の大きさ。力の変化（衝撃の鋭さ）で枠・アクションの共振（`FrameBody`）を叩く
+/// （力そのものは滑らかなので、それだけでは高域が出ない）。以前は力の変化を振幅にしたホワイトノイズを
+/// 響板に直接入れていたが、響板の高域はすぐ止まるので数 ms の「チッ」になり、実録音の「コッ」
+/// （1.5〜4 kHz が 15 ms ほど続き、約 120 ms で減る）と質感が違った
 const KNOCK_HF: f32 = 1.0;
+/// 枠・アクションの共振を叩く大きさ（力そのものは低い「ゴン」として響板に直接入れる）
+const KNOCK_RING: f32 = 0.035;
 /// 鍵が棚板に当たる音の大きさ（Noise = 1、ベロシティ 1 のとき）
 const KEYBED_LEVEL: f32 = 0.012;
 /// 離した鍵が戻る音の大きさ（Noise = 1 のとき）
@@ -93,6 +116,9 @@ pub struct Voice {
     use_pol: bool,
     /// ハンマーが水平偏波にも入れる力の割合（打撃方向のわずかなずれ）
     pol_excite: f32,
+    /// 今回の打鍵のばらつき: 弦ごとの打点の倍率、水平偏波への入り方の倍率
+    strike_pos_jitter: [f32; MAX_STRINGS],
+    pol_jitter: f32,
     modes: ModeBank,
     /// まだエネルギーが残っているモード数（打鍵で MAX_MODES に戻る）
     n_live: usize,
@@ -116,7 +142,8 @@ pub struct Voice {
     knock_rate: f32,
     /// 直前のサンプルのハンマーの力（ノックの高域成分 = 力の変化）
     last_force: f32,
-    knock_rng: Rng,
+    /// 衝撃を枠の入力点にどう配るか（鍵の位置で決まる）
+    drive: [f32; N_DRIVES],
 
     /// ダンパーの押しつけの進み具合 0…1
     damper_landing: f32,
@@ -148,6 +175,8 @@ impl Voice {
             n_strings: 1,
             use_pol: false,
             pol_excite: 0.0,
+            strike_pos_jitter: [1.0; MAX_STRINGS],
+            pol_jitter: 1.0,
             modes: ModeBank::new(),
             n_live: MAX_MODES,
             striking: false,
@@ -161,7 +190,7 @@ impl Voice {
             knock_gain: 0.0,
             knock_rate: 1.0,
             last_force: 0.0,
-            knock_rng: Rng::new(4),
+            drive: [0.0; N_DRIVES],
             damper_landing: 1.0,
             phi_damper: [0.0; MAX_MODES],
             rub_re: [0.0; MAX_MODES],
@@ -220,6 +249,12 @@ impl Voice {
         self.striking = true;
         self.props = StringProps::at(patch.pitch(note), patch.a4, patch.hardness, patch.hammer_mass);
         self.register = patch.register(note);
+        // 打鍵ごとのばらつき（発音順から決まるので、同じ演奏は同じ音で書き出される）
+        let mut rng = Rng::new((age as u32).wrapping_mul(0x2545_F491) ^ note as u32);
+        for j in self.strike_pos_jitter.iter_mut() {
+            *j = 1.0 + STRIKE_VARIATION_POS * rng.bipolar();
+        }
+        self.pol_jitter = 1.0 + STRIKE_VARIATION_POL * rng.bipolar();
         self.update_coeffs(patch, fs, sustain);
 
         self.hammer.configure(
@@ -235,7 +270,9 @@ impl Voice {
         let v0 = hammer_velocity(velocity);
         for s in 0..self.n_strings {
             let y = self.string_displacement(s);
-            let unevenness = 1.0 + HAMMER_UNEVENNESS * hash_bipolar(self.note as u32, 32 + s as u32);
+            let unevenness = 1.0
+                + HAMMER_UNEVENNESS * hash_bipolar(self.note as u32, 32 + s as u32)
+                + STRIKE_VARIATION_VELOCITY * rng.bipolar();
             self.hammer.start(s, y, v0 * unevenness);
         }
         // β と打点コンプライアンスはハンマーが動いているときだけ計算するので、もう一度
@@ -261,7 +298,8 @@ impl Voice {
     /// 32 サンプルごとの係数再計算（§2: 係数は 32 サンプルごと）
     pub fn update_coeffs(&mut self, patch: &Patch, fs: f32, sustain: bool) {
         // --- ダンパー ---
-        let damped = !(self.key_down || sustain);
+        // 最高音域の鍵にはダンパーがない（離しても自然に減衰するまで鳴る）
+        let damped = patch.has_damper(self.note) && !(self.key_down || sustain);
         let landing = damped && !self.damped;
         if landing {
             self.damper_landing = 0.0;
@@ -279,7 +317,8 @@ impl Voice {
         let clamp = patch.clamp;
 
         // --- 弦と偏波の構成 ---
-        let n_str = patch.unison.clamp(1, MAX_STRINGS);
+        // 弦の本数は音域で決まる（最低音域は 1 本、低音は 2 本）
+        let n_str = patch.strings_for(self.note).clamp(1, MAX_STRINGS);
         let use_pol = patch.polarization > 1e-3;
         if (n_str, use_pol) != (self.n_strings, self.use_pol) {
             // 水平偏波の並び位置が変わるので、ずれる部分の状態は捨てる
@@ -287,11 +326,11 @@ impl Voice {
         }
         self.n_strings = n_str;
         self.use_pol = use_pol;
-        self.pol_excite = if use_pol { 0.2 * patch.polarization } else { 0.0 };
+        self.pol_excite = if use_pol { 0.2 * patch.polarization * self.pol_jitter } else { 0.0 };
         let n_osc = if use_pol { 2 * n_str } else { n_str };
 
         // 弦ごとのデチューン（cent）。鍵ごとに決まった小さなばらつきを足す
-        let d = patch.detune_cents;
+        let d = patch.detune_cents * detune_register_scale(self.register);
         let mut cents = [0.0f32; MAX_OSC];
         for s in 0..n_str {
             let base = match n_str {
@@ -401,13 +440,17 @@ impl Voice {
         // ハンマーは弦の本数で等分している。打鍵直後は全弦が同相なので和は本数に比例し、
         // 持続部ではほぼ本数に依らない。その間をとって 1/√本数 で正規化する
         self.out_gain = OUTPUT_LEVEL * stiffness_compensation(log_b) * register_gain(self.register) / f_ref
-            / (n_str as f32).sqrt();
+            / (n_str as f32).sqrt()
+            * 10f32.powf(STRING_COUNT_GAIN_DB[n_str - 1] / 20.0);
         self.knock_gain = KNOCK_LEVEL
-            * (f1 / 261.6).max(1.0).powf(KNOCK_TREBLE_SLOPE)
+            * (f1 / 261.6).clamp(1.0, 4.0).powf(KNOCK_TREBLE_SLOPE)
             * patch.noise
             * patch.knock_level
             * self.out_gain;
         self.knock_rate = fs / 48_000.0;
+        if self.striking {
+            self.drive = FrameBody::drive_weights(self.register);
+        }
         // 打点（x₀）はアグラフ側の端 x = 0 から測り、駒は反対側の端 x = L にある。
         // そこでのモード n の傾きは cos(nπ) = (−1)ⁿ 倍になる。この符号がないと、打撃が
         // 駒まで伝わる時間（C4 で約 1.7 ms）がなくなり、打鍵の瞬間に鋭い山が出る
@@ -425,7 +468,9 @@ impl Voice {
         // そのため、打点の節にあたる部分音も完全には消えない
         let width = HAMMER_WIDTH / p.length;
         for s in 0..n_str {
-            let x0 = patch.strike_pos * (1.0 + STRIKE_SPREAD * hash_bipolar(self.note as u32, 16 + s as u32));
+            let x0 = patch.strike_pos
+                * (1.0 + STRIKE_SPREAD * hash_bipolar(self.note as u32, 16 + s as u32))
+                * self.strike_pos_jitter[s];
             for k in 0..n_act {
                 let half = 0.5 * (k + 1) as f32 * PI * width;
                 let sinc = if half > 1e-6 { half.sin() / half } else { 1.0 };
@@ -490,12 +535,14 @@ impl Voice {
         zi.iter().zip(&self.phi[s]).map(|(z, p)| z * p).sum()
     }
 
-    /// 1 ブロックぶん合成する。`bridge` に駒の力（弦の音）、`body` に響板へ直接入る音を足す。
-    pub fn render(&mut self, bridge: &mut [f32], body: &mut [f32]) {
+    /// 1 ブロックぶん合成する。`bridge` に駒の力（弦の音）、`frame` に打鍵音など
+    /// アクションと枠を伝わって響板に入る音（響板には駒とは別の場所から入る）、
+    /// `impact` に枠・アクションの共振（`FrameBody`）の入力点ごとの衝撃を足す。
+    pub fn render(&mut self, bridge: &mut [f32], frame: &mut [f32], impact: &mut [[f32; crate::engine::BLOCK]; N_DRIVES]) {
         let mut peak = 0.0f32;
         let n_str = self.n_strings;
         let n_act = self.modes.n_active;
-        for (out, body_out) in bridge.iter_mut().zip(body.iter_mut()) {
+        for (i, (out, body_out)) in bridge.iter_mut().zip(frame.iter_mut()).enumerate() {
             let mut y = self.modes.step();
 
             // ハンマー: 自由に進めた弦の位置に対して接触力を陰的に解く
@@ -521,11 +568,14 @@ impl Voice {
                     }
                 }
                 self.hammer.advance();
-                // 筐体へのノック: 力そのもの（低い「トン」）と、力の変化に比例する雑音（高い「コツ」）。
+                // 筐体へのノック: 力そのもの（低い「トン」）と、力の変化（衝撃の鋭さ、高い「コツ」）。
                 // 1 サンプルの変化はサンプル間隔に比例するので、48 kHz 基準に直す（20 は 1 ms の目安）
-                let change = (force_sum - self.last_force).abs() * self.knock_rate * 20.0;
-                let crack = KNOCK_HF * change * self.knock_rng.bipolar();
-                *body_out += (force_sum + crack) * self.knock_gain;
+                let change = (force_sum - self.last_force) * self.knock_rate * 20.0;
+                *body_out += force_sum * self.knock_gain;
+                let ring = KNOCK_RING * KNOCK_HF * change * self.knock_gain;
+                for (d, w) in self.drive.iter().enumerate() {
+                    impact[d][i] += w * ring;
+                }
                 self.last_force = force_sum;
             } else {
                 self.last_force = 0.0;
@@ -554,7 +604,8 @@ impl Voice {
 
         // 発音の終了判定
         let threshold = if self.damped { 1e-4 } else { 1e-6 };
-        let noise_done = self.keybed.is_done() && self.key_return.is_done() && !self.rub.is_active();
+        let noise_done =
+            self.keybed.is_done() && self.key_return.is_done() && !self.rub.is_active();
         if peak < threshold && !self.hammer.is_active() && noise_done {
             self.quiet_blocks += 1;
             if self.quiet_blocks > 8 {
@@ -573,6 +624,11 @@ impl Default for Voice {
 }
 
 /// 弦 1 本あたりのハンマー質量を決める指数（HAMMER_MASS_SPLIT の説明を参照）
+fn detune_register_scale(note: u8) -> f32 {
+    let x = ((note as f32 - 60.0) / 12.0).clamp(0.0, 1.0);
+    1.0 + (DETUNE_TREBLE_SCALE - 1.0) * x * x * (3.0 - 2.0 * x)
+}
+
 fn hammer_mass_split(note: u8) -> f32 {
     let x = ((note as f32 - 60.0) / 36.0).clamp(0.0, 1.0);
     HAMMER_MASS_SPLIT + (HAMMER_MASS_SPLIT_TOP - HAMMER_MASS_SPLIT) * x * x * (3.0 - 2.0 * x)
@@ -602,4 +658,58 @@ fn register_gain(note: u8) -> f32 {
 /// Body（響板サイズ）0…1 → 周波数の倍率（大きいほど低い）
 pub fn body_size_scale(size: f32) -> f32 {
     2f32.powf((0.5 - size) * 1.5)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strike_and_render(age: u64, patch: &Patch) -> Vec<f32> {
+        let fs = 48_000.0;
+        let mut v = Voice::new();
+        v.strike(60, 0.6, age, patch, fs, false);
+        let mut out = Vec::new();
+        for _ in 0..64 {
+            v.update_coeffs(patch, fs, false);
+            let mut bridge = [0.0f32; crate::engine::BLOCK];
+            let mut body = [0.0f32; crate::engine::BLOCK];
+            let mut impact = [[0.0f32; crate::engine::BLOCK]; N_DRIVES];
+            v.render(&mut bridge, &mut body, &mut impact);
+            out.extend_from_slice(&bridge);
+        }
+        out
+    }
+
+    /// 同じ鍵を同じ強さで打っても、打鍵ごとに少し違う（ただし大きくは違わない）。
+    /// 同じ発音順なら同じ音（書き出しが決まる）
+    #[test]
+    fn strikes_vary_slightly() {
+        let patch = Patch::default();
+        let a = strike_and_render(1, &patch);
+        let b = strike_and_render(2, &patch);
+        assert_eq!(a, strike_and_render(1, &patch));
+        let energy = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+        let diff: Vec<f32> = a.iter().zip(&b).map(|(x, y)| x - y).collect();
+        let rel = (energy(&diff) / energy(&a)).sqrt();
+        assert!(rel > 0.01 && rel < 0.5, "relative difference {rel}");
+    }
+
+    #[test]
+    fn top_keys_have_no_dampers() {
+        let patch = Patch::default();
+        assert!(patch.has_damper(89));
+        assert!(!patch.has_damper(90));
+        let none = Patch { undamped_from: u8::MAX, ..patch };
+        assert!(none.has_damper(108));
+    }
+
+    #[test]
+    fn string_count_follows_register() {
+        let patch = Patch::default();
+        assert_eq!(patch.strings_for(21), 1);
+        assert_eq!(patch.strings_for(30), 2);
+        assert_eq!(patch.strings_for(48), 3);
+        let max2 = Patch { unison: 2, ..patch };
+        assert_eq!(max2.strings_for(60), 2);
+    }
 }
