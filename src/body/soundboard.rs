@@ -14,7 +14,7 @@ use crate::physics::damping::sigma_from_t60;
 use crate::util::filters::{DcBlocker, OnePoleLp};
 use crate::util::rng::Rng;
 
-pub const N_MODES: usize = 128;
+pub const N_MODES: usize = 384;
 /// 初期の拡散成分（FIR）の長さ [s]。サンプルレートに依らず同じ時間だけ鳴るよう、タップ数は fs から決める
 const FIR_SECONDS: f32 = PROTO_LEN as f32 / PROTO_FS;
 /// 拡散成分の原型を作るサンプルレートと長さ
@@ -23,6 +23,8 @@ const PROTO_LEN: usize = 512;
 /// 響板が空気へ音を出す効率は低域で落ちる（板の寸法より波長が長いと前後で打ち消す）。
 /// その折れ点 [Hz]（中くらいの響板で）
 const RADIATION_CUTOFF: f32 = 120.0;
+/// 初期の拡散成分の大きさ（モードの部分は 0.8）
+const DIFFUSE_GAIN: f32 = 0.15;
 
 pub struct Soundboard {
     fs: f32,
@@ -89,8 +91,9 @@ impl Soundboard {
         self.size = size;
         let fs = self.fs;
         let scale = crate::voice::body_size_scale(size);
-        // 大きい板ほど長く鳴る
-        let t60_scale = 0.6 + 0.8 * size;
+        // 大きい板ほど長く鳴る。全体の 2.5 倍は実録音に合わせた値: 短いと打鍵直後に部分音の間を
+        // 埋める響き（実録音では 0.2〜0.3 s 続く）が出ず、弦の音だけを直接拾ったような音になる
+        let t60_scale = (0.6 + 0.8 * size) * 2.5;
         let mut rng = Rng::new(0x5eed_b0a2);
         for f in self.radiation_l.iter_mut().chain(&mut self.radiation_r) {
             f.set_cutoff(RADIATION_CUTOFF * scale, fs);
@@ -101,7 +104,7 @@ impl Soundboard {
         for m in 0..N_MODES {
             let x = (m as f32 + 0.5 + 0.4 * rng.bipolar()) / N_MODES as f32;
             let f = (f_lo * (f_hi / f_lo).powf(x)).min(0.45 * fs);
-            // 低域は Q 高め、高域は低め。隣のモードとの間隔（約 3.7%）より帯域幅を広くして、
+            // 低域は Q 高め、高域は低め。隣のモードとの間隔（約 1.2%）より帯域幅を広くして、
             // 高域でモードが重なり合うようにする（隙間があると特定の倍音だけが削られる）
             let q = 30.0 - 18.0 * x + 4.0 * rng.bipolar();
             let sigma = PI * f / q;
@@ -147,8 +150,11 @@ impl Soundboard {
             el += proto_l[i] * proto_l[i];
             er += proto_r[i] * proto_r[i];
         }
-        // 連続時間で同じインパルス応答 h(t) にするため、1 タップあたりの値は 48 kHz / fs 倍
-        let (gl, gr) = (0.6 / el.max(1e-12).sqrt() / rate, 0.6 / er.max(1e-12).sqrt() / rate);
+        // 連続時間で同じインパルス応答 h(t) にするため、1 タップあたりの値は 48 kHz / fs 倍。
+        // 短いノイズの周波数特性は 1/τ（約 170 Hz）ごとにばらつき、この種では 1.4〜2.9 kHz が
+        // 平均より 8 dB ほど高かった。全部の鍵が同じ響板を通るので、どの音も鼻にかかった音色に
+        // なっていた。モードの部分（ほぼ平ら）を主にし、この成分は小さく保つ
+        let (gl, gr) = (DIFFUSE_GAIN / el.max(1e-12).sqrt() / rate, DIFFUSE_GAIN / er.max(1e-12).sqrt() / rate);
         let step = PROTO_FS / fs;
         for i in 0..self.fir_len {
             let t = i as f32 * step;

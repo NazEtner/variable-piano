@@ -64,6 +64,12 @@ fn main() {
     let off = (hold * FS) as usize;
     let mut left = vec![0.0f32; n];
     let mut right = vec![0.0f32; n];
+    // 打鍵時のパラメータ（ハンマーなど）は Engine が直前の render で受け取ったものを使うので、
+    // 先に 1 ブロック無音で回して、上書きしたパラメータを渡しておく
+    {
+        let (mut l, mut r) = ([0.0f32; 32], [0.0f32; 32]);
+        e.render(&patch, &mut l, &mut r);
+    }
     e.note_on(note, vel);
     let mut i = 0;
     while i < n {
