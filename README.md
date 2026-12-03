@@ -1,0 +1,67 @@
+# Variable Piano
+
+弦の硬さ（非調和性係数 B）を、理想弦から剛体の棒まで連続的に変えられるピアノ音源。
+Rust + [nih-plug](https://github.com/robbert-vdh/nih-plug) で VST3 / CLAP を出力する。
+設計は [docs/DESIGN.md](docs/DESIGN.md)。
+
+## ビルド
+
+```powershell
+cargo xtask bundle variable_piano --release
+```
+
+`target/bundled/` に `Variable Piano.vst3` と `Variable Piano.clap` ができる。
+自分のユーザーだけに入れるなら、次のフォルダへコピーする（管理者権限は要らない）:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Programs\Common\VST3", "$env:LOCALAPPDATA\Programs\Common\CLAP" | Out-Null; Copy-Item -Recurse -Force "target\bundled\Variable Piano.vst3" "$env:LOCALAPPDATA\Programs\Common\VST3\"; Copy-Item -Force "target\bundled\Variable Piano.clap" "$env:LOCALAPPDATA\Programs\Common\CLAP\"
+```
+
+この場所を見ない DAW では、`C:\Program Files\Common Files\VST3`（と `...\CLAP`）へコピーする（管理者権限が要る）。
+
+### スタンドアロン版
+
+DAW なしで GUI を開いて音を出せる（WASAPI）。画面の鍵盤はマウスで弾ける:
+
+```powershell
+cargo run --release --bin variable_piano_standalone
+```
+
+MIDI キーボードを使うときは `-- --midi-input <デバイス名>`、出力先は `-- --output-device <デバイス名>`
+（`-- --help` で一覧）。
+
+ホストなしで音を確認する（WAV に書き出し、区間ごとの音量と速度を表示）:
+
+```powershell
+cargo run --release --example render -- render.wav
+```
+
+2 つ目の引数で log₁₀ B を変えられる（例: `-- bar.wav 2`）。
+
+単音だけを書き出す（`-- 出力.wav ノート ベロシティ 秒数 離鍵までの秒数 名前=値 ...`）:
+
+```powershell
+cargo run --release --example note -- c4.wav 60 0.6 8 8 body_mix=0.5
+```
+
+実録音との比較の結果とやり方は [docs/comparison/README.md](docs/comparison/README.md)（スクリプトは `tools/compare/`）。
+
+## ソースの構成
+
+| パス | 内容 |
+|---|---|
+| `src/lib.rs` | nih-plug のプラグイン本体（MIDI・ブロック分割） |
+| `src/editor/` | GUI: ノブ、倍音系列の表示、鍵盤 |
+| `src/shared.rs` | 音声スレッドと GUI のあいだの原子変数 |
+| `src/bin/standalone.rs` | スタンドアロン版 |
+| `src/params.rs` | ホストに見せるパラメータ |
+| `src/patch.rs` | DSP が読むパラメータのスナップショット |
+| `src/physics/` | 分散関係・減衰・鍵ごとの弦とハンマーの物理量・駒アドミタンス（§1） |
+| `src/voice/` | 1 鍵ぶんの発音体: 駒で結合したモード列、ハンマー、張力変調、雑音（§2, §3.3-1,3,4,5,6） |
+| `src/body/` | 全ボイス共有の響板と共鳴弦（§3.3-2, §3.3-6） |
+| `src/engine/` | ボイス割り当てと全体の合成 |
+| `src/util/` | 乱数・簡単なフィルタ |
+
+## ライセンス
+
+VST3 ラッパーが GPLv3 の `vst3-sys` に依存するため GPL-3.0-or-later。

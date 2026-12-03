@@ -1,0 +1,31 @@
+[package]
+name = "variable_piano"
+version = "0.1.0"
+edition = "2021"
+description = "Piano synth whose string stiffness morphs continuously from an ideal string to a rigid bar"
+# nih-plug の VST3 ラッパーは GPLv3 の vst3-sys に依存するため（docs/DESIGN.md §6）
+license = "GPL-3.0-or-later"
+
+[workspace]
+members = ["xtask"]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "variable_piano_standalone"
+path = "src/bin/standalone.rs"
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs", "standalone"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+num-complex = "0.4"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"
