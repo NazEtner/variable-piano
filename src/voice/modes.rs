@@ -55,6 +55,15 @@ impl ModeBank {
         }
     }
 
+    /// 全モードの状態を `r` 倍する（弦の振幅をそろって変える）
+    pub fn scale(&mut self, r: f32) {
+        for j in 0..MAX_OSC {
+            for z in self.zr[j].iter_mut().chain(self.zi[j].iter_mut()) {
+                *z *= r;
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         for j in 0..MAX_OSC {
             self.zr[j].fill(0.0);

@@ -1,6 +1,6 @@
 [package]
 name = "variable_piano"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Piano synth whose string stiffness morphs continuously from an ideal string to a rigid bar"
 # nih-plug の VST3 ラッパーは GPLv3 の vst3-sys に依存するため（docs/DESIGN.md §6）
@@ -25,6 +25,8 @@ egui-baseview = { git = "https://github.com/BillyDM/egui-baseview.git", rev = "e
 num-complex = "0.4"
 # 微分音の設定をプロジェクトに保存する
 serde = { version = "1", features = ["derive"] }
+# ユーザーのプリセットを JSON ファイルで読み書きする
+serde_json = "1"
 # スタンドアロン版で、出力デバイスの今のサンプルレートを調べる（nih-plug が使うのと同じ版）
 cpal = "0.15"
 

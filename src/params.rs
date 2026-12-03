@@ -6,6 +6,7 @@ use nih_plug::prelude::*;
 
 use crate::microtone::MicroTuning;
 use crate::patch::Patch;
+use crate::preset::PresetRef;
 use crate::space::SpaceKind;
 
 const SMOOTH_MS: f32 = 30.0;
@@ -13,12 +14,15 @@ const SMOOTH_MS: f32 = 30.0;
 #[derive(Params)]
 pub struct VariablePianoParams {
     /// 画面の大きさ（プロジェクトに保存される）
-    /// （v0.3 で画面が大きくなったので、古い大きさを読まないようキーを変えた）
-    #[persist = "editor-state-v2"]
+    /// （画面が大きくなるたび、古い大きさを読まないようキーを変える）
+    #[persist = "editor-state-v3"]
     pub editor_state: Arc<nih_plug_egui::EguiState>,
     /// 微分音の設定（GUI が書き、音声側は try_read で読む）
     #[persist = "microtuning"]
     pub microtuning: Arc<RwLock<MicroTuning>>,
+    /// 今のプリセット（画面に名前と「変更あり」を出すのに使う）
+    #[persist = "preset"]
+    pub preset: Arc<RwLock<PresetRef>>,
 
     // --- 弦 ---
     #[id = "stiff"]
@@ -41,6 +45,20 @@ pub struct VariablePianoParams {
     pub hardness: FloatParam,
     #[id = "hmass"]
     pub hammer_mass: FloatParam,
+    /// ハンマーが弦を叩く音の大きさ
+    #[id = "impact"]
+    pub impact: FloatParam,
+
+    // --- ベロシティ ---
+    /// 音色を固定するベロシティ（1 … 127）
+    #[id = "tvel"]
+    pub timbre_velocity: IntParam,
+    /// 音色がベロシティにどれだけついていくか（0 % で固定）
+    #[id = "tfollow"]
+    pub timbre_follow: FloatParam,
+    /// ベロシティ 1 と 127 の音量差 [dB]
+    #[id = "velrange"]
+    pub velocity_range: FloatParam,
 
     // --- 複数弦・駒 ---
     #[id = "unison"]
@@ -129,6 +147,11 @@ const KEY_HIGH: i32 = 108;
 /// 「ダンパーのない鍵」をなくす値（鍵盤の上の端の一つ上）
 const NO_DAMPERS_OFF: i32 = KEY_HIGH + 1;
 
+/// Impact の上限（300 %）
+const IMPACT_MAX: f32 = 3.0;
+/// Velocity Range の上限 [dB]
+const VELOCITY_RANGE_MAX_DB: f32 = 40.0;
+
 pub const A4_MIN: f32 = 400.0;
 pub const A4_MAX: f32 = 480.0;
 
@@ -173,6 +196,7 @@ impl Default for VariablePianoParams {
         Self {
             editor_state: crate::editor::default_state(),
             microtuning: Arc::new(RwLock::new(MicroTuning::default())),
+            preset: Arc::new(RwLock::new(PresetRef::default())),
             stiffness: FloatParam::new("Stiffness", d.log_b, FloatRange::Linear { min: -6.0, max: 3.0 })
                 .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
                 .with_value_to_string(Arc::new(|v| format!("B(C4) = {:.1e}", 10f32.powf(v))))
@@ -200,6 +224,30 @@ impl Default for VariablePianoParams {
             .with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
             .with_unit(" x")
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
+
+            // 打鍵のときにだけ読むので、スムーザーは要らない
+            impact: FloatParam::new("Impact", d.impact, FloatRange::Linear { min: 0.0, max: IMPACT_MAX })
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+
+            // どれも打鍵のときにだけ読むので、スムーザーは要らない
+            timbre_velocity: IntParam::new(
+                "Timbre Velocity",
+                (d.timbre_velocity * 127.0).round() as i32,
+                IntRange::Linear { min: 1, max: 127 },
+            ),
+            timbre_follow: FloatParam::new("Timbre Follow", d.timbre_follow, FloatRange::Linear { min: 0.0, max: 1.0 })
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+            velocity_range: FloatParam::new(
+                "Velocity Range",
+                d.velocity_range_db,
+                FloatRange::Linear { min: 0.0, max: VELOCITY_RANGE_MAX_DB },
+            )
+            .with_unit(" dB")
+            .with_value_to_string(formatters::v2s_f32_rounded(1)),
 
             unison: IntParam::new("Unison", d.unison as i32, IntRange::Linear { min: 1, max: 3 }),
             bichord_from: key("2 Strings From", d.bichord_from, KEY_LOW, KEY_HIGH),
@@ -292,6 +340,7 @@ impl VariablePianoParams {
             strike_pos: s(&self.strike_pos),
             hardness: s(&self.hardness),
             hammer_mass: s(&self.hammer_mass),
+            impact: self.impact.value(),
             decay: s(&self.decay),
             hf_damp: s(&self.hf_damping),
             release: s(&self.release),
@@ -326,6 +375,9 @@ impl VariablePianoParams {
             space_mix: s(&self.space_mix),
             space_size: self.space_tail.value(),
             gain: s(&self.gain),
+            timbre_velocity: self.timbre_velocity.value() as f32 / 127.0,
+            timbre_follow: self.timbre_follow.value(),
+            velocity_range_db: self.velocity_range.value(),
         }
     }
 }

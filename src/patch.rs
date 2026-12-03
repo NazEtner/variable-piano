@@ -15,6 +15,8 @@ pub struct Patch {
     pub strike_pos: f32,
     /// フェルトの硬さ 0 … 1
     pub hardness: f32,
+    /// ハンマーが弦を叩く音（打鍵直後の明るい成分）の大きさ 0 … 3（1 = 物理モデルのまま）
+    pub impact: f32,
     /// ハンマー質量の倍率
     pub hammer_mass: f32,
     /// C4 での基音の T60 [s]
@@ -66,6 +68,12 @@ pub struct Patch {
     pub space_size: f32,
     /// 出力ゲイン（線形）
     pub gain: f32,
+    /// 音色を固定するベロシティ 0 … 1（`timbre_follow` が 1 未満のときに効く）
+    pub timbre_velocity: f32,
+    /// 音色がベロシティにどれだけついていくか 0（いつも `timbre_velocity` の音色）… 1（弾いたとおり）
+    pub timbre_follow: f32,
+    /// ベロシティ 0 と 1 の音量差 [dB]（`NATURAL_VELOCITY_RANGE_DB` で、ハンマーの速さに比例する音量）
+    pub velocity_range_db: f32,
 }
 
 impl Patch {
@@ -111,6 +119,29 @@ impl Patch {
     /// 鍵 `note` が鳴らす高さにいちばん近い鍵（音域で変わる物理量を選ぶのに使う）
     pub fn register(&self, note: u8) -> u8 {
         self.micro.pitch(note).round() as u8
+    }
+}
+
+/// ハンマーの速さの範囲（`voice::hammer_velocity` の 0.3 … 6 m/s = 20 倍）を dB にしたもの。
+/// Velocity Range をこの値にすると、ベロシティと音量の関係が音色を固定しないときと同じになる
+pub const NATURAL_VELOCITY_RANGE_DB: f32 = 26.020_6;
+
+impl Patch {
+    /// 弾いたベロシティ `velocity`（0 … 1）から、ハンマーを動かすベロシティ（音色を決める）と、
+    /// 出力に掛ける倍率（音量の残りの分）を返す。
+    ///
+    /// 弦の音の大きさはおおよそハンマーの速さに比例するので、倍率は
+    /// 「出したい音量 / ハンマーのベロシティで出る音量」とする。Timbre Follow = 100 %、
+    /// Velocity Range = `NATURAL_VELOCITY_RANGE_DB` なら倍率はちょうど 1（今までどおり）
+    pub fn velocity_response(&self, velocity: f32) -> (f32, f32) {
+        let v = velocity.clamp(0.0, 1.0);
+        let follow = self.timbre_follow.clamp(0.0, 1.0);
+        let timbre = self.timbre_velocity.clamp(0.0, 1.0);
+        let hammer = timbre + follow * (v - timbre);
+        // ハンマーの速さは 20^v に比例する（`hammer_velocity`）。その音量を dB で
+        let natural_db = NATURAL_VELOCITY_RANGE_DB * (hammer - 1.0);
+        let target_db = self.velocity_range_db * (v - 1.0);
+        (hammer, 10f32.powf((target_db - natural_db) / 20.0))
     }
 }
 
@@ -160,6 +191,7 @@ impl Default for Patch {
             clamp: 0.0,
             strike_pos: 0.125,
             hardness: 0.5,
+            impact: 1.0,
             hammer_mass: 1.0,
             decay: 20.0,
             hf_damp: 0.1,
@@ -190,6 +222,9 @@ impl Default for Patch {
             space_mix: 0.25,
             space_size: 1.0,
             gain: 1.0,
+            timbre_velocity: 80.0 / 127.0,
+            timbre_follow: 1.0,
+            velocity_range_db: NATURAL_VELOCITY_RANGE_DB,
         };
         p.refresh_stretch();
         p

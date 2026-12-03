@@ -10,6 +10,7 @@ pub mod engine;
 pub mod microtone;
 pub mod params;
 pub mod patch;
+pub mod preset;
 pub mod physics;
 pub mod shared;
 pub mod space;

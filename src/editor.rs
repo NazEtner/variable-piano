@@ -1,12 +1,14 @@
 //! プラグインの画面（egui）。
 //!
-//! 上から: 見出しとメーター、倍音系列の表示 / 微分音の入力（タブで切り替え）、
+//! 上から: 見出しとメーター、タブとプリセット、倍音系列の表示 / 微分音の入力（タブで切り替え）、
 //! パラメータのノブ、鍵盤。
 
 pub mod keyboard;
 pub mod knob;
 pub mod microtone;
 pub mod partials;
+pub mod pc_keys;
+pub mod presets;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -21,8 +23,10 @@ use crate::shared::SharedState;
 use keyboard::KeyboardState;
 use knob::knob;
 use microtone::MicrotoneState;
+use pc_keys::PcKeysState;
+use presets::PresetState;
 
-pub const WIDTH: u32 = 900;
+pub const WIDTH: u32 = 980;
 pub const HEIGHT: u32 = 720;
 const TOP_VIEW_HEIGHT: f32 = 150.0;
 
@@ -36,6 +40,7 @@ const OUTPUT: Color32 = Color32::from_rgb(230, 230, 230);
 const NOISE: Color32 = Color32::from_rgb(230, 200, 120);
 const SPACE: Color32 = Color32::from_rgb(140, 160, 255);
 const TUNING: Color32 = Color32::from_rgb(120, 220, 200);
+const VELOCITY: Color32 = Color32::from_rgb(255, 120, 140);
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Tab {
@@ -49,6 +54,8 @@ pub struct EditorState {
     keys: KeyboardState,
     tab: Tab,
     micro: MicrotoneState,
+    presets: PresetState,
+    pc_keys: PcKeysState,
 }
 
 pub fn default_state() -> Arc<EguiState> {
@@ -64,14 +71,19 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
             ctx.set_visuals(egui::Visuals::dark());
             install_cjk_font(ctx);
             state.micro.load(&build_params);
+            state.presets.refresh();
         },
         move |ctx, setter, state| {
+            state.pc_keys.handle(ctx, &shared);
             egui::CentralPanel::default()
                 .frame(egui::Frame::default().fill(BACKGROUND).inner_margin(12.0))
                 .show(ctx, |ui| {
                     header(ui, &shared);
                     ui.add_space(6.0);
-                    tabs(ui, &mut state.tab);
+                    ui.horizontal(|ui| {
+                        tabs(ui, &mut state.tab);
+                        presets::preset_bar(ui, &params, setter, &mut state.presets, &mut state.micro);
+                    });
                     let size = Vec2::new(ui.available_width(), TOP_VIEW_HEIGHT);
                     match state.tab {
                         Tab::Partials => {
@@ -98,6 +110,8 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                             knob(ui, "Strike Pos", &p.strike_pos, setter, HAMMER);
                             knob(ui, "Hardness", &p.hardness, setter, HAMMER);
                             knob(ui, "Mass", &p.hammer_mass, setter, HAMMER);
+                            knob(ui, "Impact", &p.impact, setter, HAMMER)
+                                .on_hover_text("Level of the hammer hitting the string: the bright part of the first few tens of ms (100 % = as modelled)");
                         });
                         // 下の段は TUNING の Stretch で幅いっぱいなので、出力はここに置く
                         group(ui, "OUTPUT", OUTPUT, |ui| {
@@ -122,6 +136,15 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                             knob(ui, "Body", &p.body_size, setter, BODY);
                             knob(ui, "Body Mix", &p.body_mix, setter, BODY);
                             knob(ui, "Resonance", &p.resonance, setter, BODY);
+                        });
+                        group(ui, "VELOCITY", VELOCITY, |ui| {
+                            knob(ui, "Timbre Vel", &p.timbre_velocity, setter, VELOCITY)
+                                .on_hover_text("Velocity whose timbre is used when Timbre Follow is below 100 %");
+                            knob(ui, "Follow", &p.timbre_follow, setter, VELOCITY).on_hover_text(
+                                "How far the timbre follows the played velocity (0 % = always the Timbre Vel timbre, only the volume changes)",
+                            );
+                            knob(ui, "Range", &p.velocity_range, setter, VELOCITY)
+                                .on_hover_text("Volume difference between the softest and the hardest velocity (26 dB = natural, 0 dB = constant volume)");
                         });
                     });
                     ui.add_space(6.0);
@@ -149,10 +172,12 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                             fine_tuning(ui, &p.tuning, setter);
                         });
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(4.0);
+                    state.pc_keys.status(ui, &shared);
                     let height = ui.available_height().clamp(60.0, 110.0);
                     let micro = params.microtuning.read().map(|m| m.map()).unwrap_or(crate::patch::MicroMap::EQUAL);
-                    keyboard::keyboard(ui, Vec2::new(ui.available_width(), height), &shared, &mut state.keys, &micro);
+                    let pc_range = state.pc_keys.range();
+                    keyboard::keyboard(ui, Vec2::new(ui.available_width(), height), &shared, &mut state.keys, &micro, pc_range);
                 });
             // メーターと鍵盤の表示を動かし続ける
             ctx.request_repaint();
