@@ -3,4 +3,5 @@
 pub mod bridge;
 pub mod damping;
 pub mod dispersion;
+pub mod stretch;
 pub mod string_props;

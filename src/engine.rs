@@ -2,8 +2,14 @@
 
 pub mod allocator;
 
-use crate::body::{soundboard::Soundboard, sympathetic::Sympathetic};
+use crate::body::{
+    frame::{FrameBody, N_DRIVES},
+    soundboard::Soundboard,
+    sympathetic::Sympathetic,
+};
 use crate::patch::Patch;
+use crate::physics::stretch::StretchTable;
+use crate::space::Reverb;
 use allocator::VoicePool;
 
 /// 係数を再計算する間隔（docs/DESIGN.md §2）
@@ -16,10 +22,18 @@ pub struct Engine {
     pool: VoicePool,
     sympathetic: Sympathetic,
     soundboard: Soundboard,
+    frame_body: FrameBody,
+    reverb: Reverb,
+    /// ストレッチの表（Stiffness・Stretch が変わったときだけ作り直す）
+    stretch: StretchTable,
     sustain: bool,
     keys_down: [bool; 128],
     bridge: [f32; BLOCK],
     body: [f32; BLOCK],
+    /// 打鍵音など、アクションと枠を伝わって筐体に入る音（響板には駒とは別の場所から入る）
+    frame: [f32; BLOCK],
+    /// 枠・アクションの共振の入力点ごとの衝撃
+    impact: [[f32; BLOCK]; N_DRIVES],
 }
 
 impl Engine {
@@ -30,10 +44,15 @@ impl Engine {
             pool: VoicePool::new(MAX_VOICES),
             sympathetic: Sympathetic::new(),
             soundboard: Soundboard::new(sample_rate),
+            frame_body: FrameBody::new(sample_rate),
+            reverb: Reverb::new(sample_rate),
+            stretch: StretchTable::default(),
             sustain: false,
             keys_down: [false; 128],
             bridge: [0.0; BLOCK],
             body: [0.0; BLOCK],
+            frame: [0.0; BLOCK],
+            impact: [[0.0; BLOCK]; N_DRIVES],
         }
     }
 
@@ -45,6 +64,8 @@ impl Engine {
         self.pool.kill_all();
         self.sympathetic.reset();
         self.soundboard.reset();
+        self.frame_body.reset();
+        self.reverb.reset();
         self.sustain = false;
         self.keys_down = [false; 128];
     }
@@ -94,6 +115,8 @@ impl Engine {
     /// 任意の長さのステレオ出力を書く（内部では BLOCK ごとに区切る）
     pub fn render(&mut self, patch: &Patch, left: &mut [f32], right: &mut [f32]) {
         self.patch = *patch;
+        self.stretch.refresh(patch.log_b, patch.stiffness_tracking, patch.stretch);
+        self.patch.stretch_table = self.stretch;
         let len = left.len().min(right.len());
         let mut start = 0;
         while start < len {
@@ -108,32 +131,47 @@ impl Engine {
         let patch = self.patch;
         let bridge = &mut self.bridge[..n];
         let body = &mut self.body[..n];
+        let frame = &mut self.frame[..n];
         bridge.fill(0.0);
         body.fill(0.0);
+        frame.fill(0.0);
+        for x in self.impact.iter_mut() {
+            x.fill(0.0);
+        }
 
         let mut sounding = [false; 128];
         for v in self.pool.active_mut() {
             v.update_coeffs(&patch, self.fs, self.sustain);
-            v.render(bridge, body);
+            v.render(bridge, frame, &mut self.impact);
             if v.is_active() {
                 sounding[v.note as usize] = true;
             }
         }
 
         // ダンパーが上がっている弦: ペダル中は全部、そうでなければ押さえている鍵
-        let undamped = if self.sustain { [true; 128] } else { self.keys_down };
+        // （最高音域にはダンパーがないので、いつも上がっている）
+        let mut undamped = if self.sustain { [true; 128] } else { self.keys_down };
+        for (note, u) in undamped.iter_mut().enumerate() {
+            *u |= !patch.has_damper(note as u8);
+        }
         self.sympathetic.update(&patch, self.fs, &undamped, &sounding);
         self.sympathetic.render(&self.bridge[..n], &mut self.body[..n]);
         // 共鳴弦の音も駒の力の一部（響板を通さない成分にも入れる）
-        // body には現時点で「打鍵音 + 共鳴弦」が入っているので、弦の音を足して響板入力にする
+        // body には現時点で共鳴弦が入っているので、弦の音を足して駒からの響板入力にする
         let bridge = &self.bridge[..n];
         let body = &mut self.body[..n];
         for (b, d) in body.iter_mut().zip(bridge) {
             *b += d;
         }
 
+        // 枠・アクションの共振（打鍵音の「コッ」）は、響板の枠からの入力点に入る
+        self.frame_body.render(&self.impact, &mut self.frame[..n]);
+
         self.soundboard.configure(patch.body_size);
         self.soundboard
-            .render(&self.bridge[..n], &self.body[..n], patch.body_mix, patch.gain, left, right);
+            .render(&self.bridge[..n], &self.body[..n], &self.frame[..n], patch.body_mix, patch.gain, left, right);
+
+        self.reverb.configure(patch.space, patch.space_size);
+        self.reverb.process(left, right, patch.space_mix);
     }
 }

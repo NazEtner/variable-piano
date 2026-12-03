@@ -70,7 +70,7 @@ git push origin v0.1.0
 | パス | 内容 |
 |---|---|
 | `src/lib.rs` | nih-plug のプラグイン本体（MIDI・ブロック分割） |
-| `src/editor/` | GUI: ノブ、倍音系列の表示、鍵盤 |
+| `src/editor/` | GUI: ノブ、倍音系列の表示、微分音の入力、鍵盤 |
 | `src/shared.rs` | 音声スレッドと GUI のあいだの原子変数 |
 | `src/bin/standalone.rs` | スタンドアロン版 |
 | `.github/` | CI とリリース（OS ごとの同梱 README も） |
@@ -80,6 +80,8 @@ git push origin v0.1.0
 | `src/voice/` | 1 鍵ぶんの発音体: 駒で結合したモード列、ハンマー、張力変調、雑音（§2, §3.3-1,3,4,5,6） |
 | `src/body/` | 全ボイス共有の響板と共鳴弦（§3.3-2, §3.3-6） |
 | `src/engine/` | ボイス割り当てと全体の合成 |
+| `src/space.rs` | 空間系（残響: Room / Chamber / Hall / Plate / Church） |
+| `src/microtone.rs` | 微分音: 「ドとミの間の5段階」のような文を読んで鍵盤の音律を作る |
 | `src/util/` | 乱数・簡単なフィルタ |
 
 ## ライセンス

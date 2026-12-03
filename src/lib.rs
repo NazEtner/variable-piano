@@ -7,10 +7,12 @@
 pub mod body;
 pub mod editor;
 pub mod engine;
+pub mod microtone;
 pub mod params;
 pub mod patch;
 pub mod physics;
 pub mod shared;
+pub mod space;
 pub mod util;
 pub mod voice;
 
@@ -31,6 +33,8 @@ pub struct VariablePiano {
     params: Arc<VariablePianoParams>,
     engine: Engine,
     shared: Arc<SharedState>,
+    /// 最後に読めた微分音の割り当て。GUI が書いている間は前の値を使う
+    micro: patch::MicroMap,
 }
 
 impl Default for VariablePiano {
@@ -39,6 +43,7 @@ impl Default for VariablePiano {
             params: Arc::new(VariablePianoParams::default()),
             engine: Engine::new(48_000.0),
             shared: Arc::new(SharedState::default()),
+            micro: patch::MicroMap::EQUAL,
         }
     }
 }
@@ -129,6 +134,11 @@ impl Plugin for VariablePiano {
             None => engine.note_off(note),
         });
 
+        // 微分音の設定（ロックは待たない）
+        if let Ok(m) = self.params.microtuning.try_read() {
+            self.micro = m.map();
+        }
+
         let mut next_event = context.next_event();
         let mut start = 0;
         while start < num_samples {
@@ -147,7 +157,8 @@ impl Plugin for VariablePiano {
                 }
             }
 
-            let patch = self.params.patch((end - start) as u32);
+            let mut patch = self.params.patch((end - start) as u32);
+            patch.micro = self.micro;
             self.engine.render(&patch, &mut left[start..end], &mut right[start..end]);
             start = end;
         }

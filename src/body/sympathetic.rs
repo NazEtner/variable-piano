@@ -8,7 +8,7 @@
 use std::f32::consts::TAU;
 
 use crate::patch::Patch;
-use crate::physics::{damping, dispersion, string_props::note_to_hz};
+use crate::physics::{damping, dispersion};
 
 const LOWEST: u8 = 21;
 const N_KEYS: usize = 88;
@@ -25,6 +25,9 @@ pub struct Sympathetic {
     zi: Box<[f32; N]>,
     input: Box<[f32; N]>,
     n_active: [usize; N_KEYS],
+    /// 計算する部分音の数（ダンパーが下りて静かになった鍵は 0）。最高音域はダンパーがなく
+    /// いつも上がっているので、静かな鍵を飛ばさないと共鳴弦全体を毎サンプル計算し続けることになる
+    n_run: [usize; N_KEYS],
     any_undamped: bool,
     energy: f32,
 }
@@ -38,6 +41,7 @@ impl Sympathetic {
             zi: Box::new([0.0; N]),
             input: Box::new([0.0; N]),
             n_active: [0; N_KEYS],
+            n_run: [0; N_KEYS],
             any_undamped: false,
             energy: 0.0,
         }
@@ -64,7 +68,7 @@ impl Sympathetic {
         let mut energy = 0.0;
         for key in 0..N_KEYS {
             let note = LOWEST as usize + key;
-            let f1 = note_to_hz(note as u8);
+            let f1 = patch.hz(note as u8);
             let b = 10f32.powf(patch.log_b_for(note as u8));
             let free = undamped[note] && !sounding[note];
             let sigma1 = if free {
@@ -99,10 +103,20 @@ impl Sympathetic {
                 self.zi[base + h] = 0.0;
             }
             self.n_active[key] = n_act;
+            let mut key_energy = 0.0;
             for h in 0..n_act {
                 let i = base + h;
-                energy += self.zr[i] * self.zr[i] + self.zi[i] * self.zi[i];
+                key_energy += self.zr[i] * self.zr[i] + self.zi[i] * self.zi[i];
             }
+            if free || key_energy > SILENCE / N_KEYS as f32 {
+                self.n_run[key] = n_act;
+            } else {
+                self.n_run[key] = 0;
+                self.zr[base..base + n_act].fill(0.0);
+                self.zi[base..base + n_act].fill(0.0);
+                key_energy = 0.0;
+            }
+            energy += key_energy;
         }
         self.energy = energy;
     }
@@ -116,7 +130,7 @@ impl Sympathetic {
             let mut acc = 0.0;
             for key in 0..N_KEYS {
                 let base = key * N_PARTIALS;
-                for i in base..base + self.n_active[key] {
+                for i in base..base + self.n_run[key] {
                     let (a, b) = (self.zr[i], self.zi[i]);
                     self.zr[i] = self.pr[i] * a - self.pi[i] * b + self.input[i] * x;
                     self.zi[i] = self.pr[i] * b + self.pi[i] * a;

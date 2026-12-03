@@ -4,12 +4,14 @@
 //! cargo run --release --example note -- <出力.wav> <MIDI ノート> <ベロシティ 0…1> [秒数] [離鍵までの秒数] [名前=値 ...]
 //! ```
 //! 44.1 kHz・16 bit・ステレオ。パラメータは既定値（Patch::default）で、
-//! `body_mix=0` のように末尾で上書きできる（名前は Patch のフィールド名）。
+//! `body_mix=0` のように末尾で上書きできる（名前は Patch のフィールド名。
+//! `space` は 0 = Off, 1 = Room, 2 = Chamber, 3 = Hall, 4 = Plate, 5 = Church）。
 
 use std::io::Write;
 
 use variable_piano::engine::Engine;
 use variable_piano::patch::Patch;
+use variable_piano::space::SpaceKind;
 
 const FS: f32 = 44_100.0;
 
@@ -47,6 +49,10 @@ fn main() {
             "hf_damp" => p.hf_damp = v,
             "release" => p.release = v,
             "unison" => p.unison = v as usize,
+            "bichord_from" => p.bichord_from = v as u8,
+            "trichord_from" => p.trichord_from = v as u8,
+            "undamped_from" => p.undamped_from = v as u8,
+            "stretch" => p.stretch = v,
             "detune_cents" => p.detune_cents = v,
             "bridge_coupling" => p.bridge_coupling = v,
             "polarization" => p.polarization = v,
@@ -55,6 +61,18 @@ fn main() {
             "body_mix" => p.body_mix = v,
             "resonance" => p.resonance = v,
             "noise" => p.noise = v,
+            "knock_level" => p.knock_level = v,
+            "keybed_level" => p.keybed_level = v,
+            "key_return_level" => p.key_return_level = v,
+            "damper_level" => p.damper_level = v,
+            "a4" => p.a4 = v,
+            "micro_anchor" => p.micro.anchor = v,
+            "micro_step" => p.micro.step = v,
+            // この鍵から上だけに割り当てる（ほかの鍵は 12 平均律）
+            "micro_map_key" => p.micro.keys = Some((v as u8, 128 - v as u8)),
+            "space" => p.space = SpaceKind::ALL[v as usize],
+            "space_mix" => p.space_mix = v,
+            "space_size" => p.space_size = v,
             "gain" => p.gain = v,
             _ => panic!("unknown parameter {k}"),
         }
@@ -64,6 +82,12 @@ fn main() {
     let off = (hold * FS) as usize;
     let mut left = vec![0.0f32; n];
     let mut right = vec![0.0f32; n];
+    // 打鍵時のパラメータ（ハンマーなど）は Engine が直前の render で受け取ったものを使うので、
+    // 先に 1 ブロック無音で回して、上書きしたパラメータを渡しておく
+    {
+        let (mut l, mut r) = ([0.0f32; 32], [0.0f32; 32]);
+        e.render(&patch, &mut l, &mut r);
+    }
     e.note_on(note, vel);
     let mut i = 0;
     while i < n {

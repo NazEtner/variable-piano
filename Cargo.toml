@@ -1,6 +1,6 @@
 [package]
 name = "variable_piano"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 description = "Piano synth whose string stiffness morphs continuously from an ideal string to a rigid bar"
 # nih-plug の VST3 ラッパーは GPLv3 の vst3-sys に依存するため（docs/DESIGN.md §6）
@@ -19,7 +19,12 @@ path = "src/bin/standalone.rs"
 [dependencies]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs", "standalone"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+# nih_plug_egui と同じ版。Windows で文字入力欄にキーが届かない問題の回避策を有効にするためだけに書く
+# （入力欄が選ばれているあいだ、窓にキーボードのフォーカスを渡す）
+egui-baseview = { git = "https://github.com/BillyDM/egui-baseview.git", rev = "ec70c3fe6b2f070dcacbc22924431edbe24bd1c0", default-features = false, features = ["windows_keyboard_workaround"] }
 num-complex = "0.4"
+# 微分音の設定をプロジェクトに保存する
+serde = { version = "1", features = ["derive"] }
 # スタンドアロン版で、出力デバイスの今のサンプルレートを調べる（nih-plug が使うのと同じ版）
 cpal = "0.15"
 
