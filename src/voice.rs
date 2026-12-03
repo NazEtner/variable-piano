@@ -137,6 +137,12 @@ pub struct Voice {
 
     /// ハンマー力 [N] → 出力単位
     out_gain: f32,
+    /// ベロシティのうち、音色ではなく音量として掛ける倍率（`Patch::velocity_response`）。
+    /// 弦・ハンマー・雑音は音色を決めるベロシティで動かし、出力だけをこの倍率で大きく・小さくする
+    level: f32,
+    /// 張力変調で、弦の振幅に掛けて読む倍率。叩き直しで弦の状態を `level` に合わせて
+    /// 大きくしたとき、もとの音の音程の揺れまで大きくならないようにする（ふだんは 1）
+    tension_amp: f32,
     knock_gain: f32,
     /// fs / 48 kHz（ノックの高域成分をサンプルレートによらない大きさにする）
     knock_rate: f32,
@@ -187,6 +193,8 @@ impl Voice {
             beta_im: [[0.0; MAX_STRINGS]; MAX_MODES],
             hammer_compliance: [0.0; MAX_STRINGS],
             out_gain: 0.0,
+            level: 1.0,
+            tension_amp: 1.0,
             knock_gain: 0.0,
             knock_rate: 1.0,
             last_force: 0.0,
@@ -237,10 +245,22 @@ impl Voice {
 
     /// 打鍵。同じ鍵が鳴っていれば状態を残したまま叩き直す。
     pub fn strike(&mut self, note: u8, velocity: f32, age: u64, patch: &Patch, fs: f32, sustain: bool) {
+        let (velocity, level) = patch.velocity_response(velocity);
         if !self.active || self.note != note {
             self.kill();
             self.note = note;
+            self.tension_amp = 1.0;
+        } else if level != self.level {
+            // 叩き直し: 鳴っている音の大きさが変わらないよう、弦の状態を新しい倍率に合わせる
+            // （出力は 状態 × level なので、状態を 前の level / 新しい level 倍にする）
+            let r = self.level / level;
+            self.modes.scale(r);
+            // 弦の状態を大きくしたとき（強打の後に弱く叩き直した）は、残っている前の音が支配的。
+            // その音の張力変調が元のままになるよう、振幅を読む倍率を下げる。
+            // 小さくしたときは新しい打鍵が支配的なので、ふつうの倍率に戻す
+            self.tension_amp = if r > 1.0 { self.tension_amp / r } else { 1.0 };
         }
+        self.level = level;
         self.active = true;
         self.key_down = true;
         self.age = age;
@@ -282,7 +302,7 @@ impl Voice {
         // 鍵が棚板に当たる音。強く弾くほど大きく、ハンマーが弦に当たるのとほぼ同時
         self.rub.stop();
         let v2 = velocity * velocity;
-        self.keybed.trigger(patch.noise * patch.keybed_level * KEYBED_LEVEL * v2, &KEYBED, 0.002, fs);
+        self.keybed.trigger(patch.noise * patch.keybed_level * KEYBED_LEVEL * v2 * self.level, &KEYBED, 0.002, fs);
     }
 
     /// 離鍵。ペダルが踏まれていればダンパーは降りない。
@@ -361,7 +381,7 @@ impl Voice {
             &self.modes,
             n_str,
             use_pol,
-            patch.tension_mod,
+            patch.tension_mod * self.tension_amp * self.tension_amp,
             p,
         );
         // 同じ鍵の弦は駒でつながり、音程の上がり下がりもほぼそろって動く。弦ごとの振幅の差
@@ -441,7 +461,8 @@ impl Voice {
         // 持続部ではほぼ本数に依らない。その間をとって 1/√本数 で正規化する
         self.out_gain = OUTPUT_LEVEL * stiffness_compensation(log_b) * register_gain(self.register) / f_ref
             / (n_str as f32).sqrt()
-            * 10f32.powf(STRING_COUNT_GAIN_DB[n_str - 1] / 20.0);
+            * 10f32.powf(STRING_COUNT_GAIN_DB[n_str - 1] / 20.0)
+            * self.level;
         self.knock_gain = KNOCK_LEVEL
             * (f1 / 261.6).clamp(1.0, 4.0).powf(KNOCK_TREBLE_SLOPE)
             * patch.noise
@@ -665,9 +686,13 @@ mod tests {
     use super::*;
 
     fn strike_and_render(age: u64, patch: &Patch) -> Vec<f32> {
+        strike_and_render_at(age, 0.6, patch)
+    }
+
+    fn strike_and_render_at(age: u64, velocity: f32, patch: &Patch) -> Vec<f32> {
         let fs = 48_000.0;
         let mut v = Voice::new();
-        v.strike(60, 0.6, age, patch, fs, false);
+        v.strike(60, velocity, age, patch, fs, false);
         let mut out = Vec::new();
         for _ in 0..64 {
             v.update_coeffs(patch, fs, false);
@@ -711,5 +736,68 @@ mod tests {
         assert_eq!(patch.strings_for(48), 3);
         let max2 = Patch { unison: 2, ..patch };
         assert_eq!(max2.strings_for(60), 2);
+    }
+
+    /// 既定（Timbre Follow 100 %、Velocity Range が自然な値）では今までどおり: 倍率 1
+    #[test]
+    fn default_velocity_response_is_natural() {
+        let patch = Patch::default();
+        for v in [0.05, 0.3, 0.63, 1.0] {
+            let (hammer, level) = patch.velocity_response(v);
+            assert!((hammer - v).abs() < 1e-6);
+            assert!((level - 1.0).abs() < 1e-5, "level {level} at {v}");
+        }
+    }
+
+    /// 音色を固定すると、ベロシティが違っても波形は同じで、大きさだけが変わる
+    #[test]
+    fn timbre_lock_changes_only_level() {
+        let patch = Patch { timbre_follow: 0.0, keybed_level: 0.0, ..Patch::default() };
+        let soft = strike_and_render_at(1, 0.3, &patch);
+        let loud = strike_and_render_at(1, 0.9, &patch);
+        let expected = 10f32.powf(patch.velocity_range_db * (0.9 - 0.3) / 20.0);
+        let dot: f32 = soft.iter().zip(&loud).map(|(a, b)| a * b).sum();
+        let e: f32 = soft.iter().map(|a| a * a).sum();
+        let ratio = dot / e;
+        assert!((ratio / expected - 1.0).abs() < 1e-3, "ratio {ratio}, expected {expected}");
+        let residual: f32 = soft.iter().zip(&loud).map(|(a, b)| (b - a * ratio).powi(2)).sum();
+        assert!(residual < 1e-8 * e * ratio * ratio, "waveforms differ");
+    }
+
+    /// 音量の範囲を 0 dB にすると、どのベロシティでも同じ音
+    #[test]
+    fn zero_velocity_range_is_constant_volume() {
+        let patch = Patch { timbre_follow: 0.0, velocity_range_db: 0.0, ..Patch::default() };
+        let (_, soft) = patch.velocity_response(0.1);
+        let (_, loud) = patch.velocity_response(1.0);
+        assert!((soft - loud).abs() < 1e-6);
+    }
+
+    /// 強打の後に、音色を固定して弱く叩き直しても、鳴っていた音が急に小さくならない
+    #[test]
+    fn restrike_keeps_ringing_level() {
+        let fs = 48_000.0;
+        let patch = Patch { timbre_follow: 0.0, noise: 0.0, ..Patch::default() };
+        let mut v = Voice::new();
+        let render = |v: &mut Voice, blocks: usize| {
+            let mut out = Vec::new();
+            for _ in 0..blocks {
+                v.update_coeffs(&patch, fs, false);
+                let mut bridge = [0.0f32; crate::engine::BLOCK];
+                let mut body = [0.0f32; crate::engine::BLOCK];
+                let mut impact = [[0.0f32; crate::engine::BLOCK]; N_DRIVES];
+                v.render(&mut bridge, &mut body, &mut impact);
+                out.extend_from_slice(&bridge);
+            }
+            out
+        };
+        v.strike(60, 1.0, 1, &patch, fs, false);
+        let before = render(&mut v, 300);
+        v.strike(60, 0.1, 2, &patch, fs, false);
+        let after = render(&mut v, 4);
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let a = rms(&before[before.len() - 128..]);
+        let b = rms(&after);
+        assert!(b > 0.5 * a && b < 2.0 * a, "rms before {a}, after {b}");
     }
 }

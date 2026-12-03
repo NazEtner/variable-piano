@@ -25,6 +25,8 @@ egui-baseview = { git = "https://github.com/BillyDM/egui-baseview.git", rev = "e
 num-complex = "0.4"
 # 微分音の設定をプロジェクトに保存する
 serde = { version = "1", features = ["derive"] }
+# ユーザーのプリセットを JSON ファイルで読み書きする
+serde_json = "1"
 # スタンドアロン版で、出力デバイスの今のサンプルレートを調べる（nih-plug が使うのと同じ版）
 cpal = "0.15"
 

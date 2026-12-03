@@ -2620,6 +2620,7 @@ dependencies = [
  "nih_plug_egui",
  "num-complex",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

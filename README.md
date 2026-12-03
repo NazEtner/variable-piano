@@ -65,12 +65,37 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
+## プリセット
+
+画面のタブの右側で選ぶ（`<` `>` で順に切り替え）。組み込みのプリセット 32 個（Piano / String <-> Bar / Tuning / Utility の分類ごとに並ぶ）と、自分で保存したプリセットがある。
+
+- **Save**: 自分のプリセットなら上書き、組み込みのプリセットなら名前を付けて新しく保存する。**Save As…** はいつも新しく保存する
+- 保存先（1 プリセット = 1 つの JSON ファイル。ほかの人に渡せる）
+  - Windows: `%APPDATA%\variable-piano\presets\`
+  - macOS: `~/Library/Application Support/variable-piano/presets/`
+  - Linux: `$XDG_CONFIG_HOME/variable-piano/presets/`（なければ `~/.config/...`）
+- プリセットには Gain 以外の全部のパラメータと、微分音の設定が入る。**Keep tuning** にチェックを入れて読み込むと、
+  Tuning A4 と微分音の設定は今のまま変わらない（そのプリセットの調律が今と違えば、横に「Tuning kept」と出る）
+- 今の音がプリセットから変わっていれば、名前の後ろに `*` が付く
+
+## ベロシティと音色（VELOCITY）
+
+ふだんはベロシティでハンマーの速さが変わるので、強く弾くほど音が大きく、明るくなる。
+**Follow** を下げると、音色は **Timbre Vel** で弾いたときに近づき、ベロシティは音量だけを変える。
+
+| ノブ | 内容 | 既定 |
+|---|---|---|
+| Timbre Vel | 音色を固定するベロシティ（1〜127） | 80 |
+| Follow | 音色がベロシティにどれだけついていくか。0 % で完全に固定、100 % で今までどおり | 100 % |
+| Range | ベロシティ 1 と 127 の音量差。26 dB で今までと同じ強弱、0 dB でどの強さでも同じ音量 | 26 dB |
+
 ## ソースの構成
 
 | パス | 内容 |
 |---|---|
 | `src/lib.rs` | nih-plug のプラグイン本体（MIDI・ブロック分割） |
-| `src/editor/` | GUI: ノブ、倍音系列の表示、微分音の入力、鍵盤 |
+| `src/editor/` | GUI: ノブ、倍音系列の表示、微分音の入力、プリセットの選択、鍵盤 |
+| `src/preset.rs` | プリセット: 組み込みのプリセットと、ユーザーのプリセットの読み書き |
 | `src/shared.rs` | 音声スレッドと GUI のあいだの原子変数 |
 | `src/bin/standalone.rs` | スタンドアロン版 |
 | `.github/` | CI とリリース（OS ごとの同梱 README も） |
