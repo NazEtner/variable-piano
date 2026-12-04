@@ -77,19 +77,29 @@ jobs:
             cp "target/release/$exe" target/bundled/
           fi
 
-      - name: Collect files
+      - name: Collect files and zip them
+        # Actions の Artifacts は実行権限を落とすので、権限が残っているここで zip にする
         run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then label="$GITHUB_REF_NAME"; else label="${GITHUB_SHA::7}"; fi
           dir="variable-piano-${{ matrix.name }}"
           mkdir -p "dist/$dir"
           mv target/bundled/* "dist/$dir/"
           cp LICENSE "dist/$dir/LICENSE.txt"
           cp ".github/release/README-${{ runner.os }}.txt" "dist/$dir/README.txt"
-          ls -la "dist/$dir"
+          cd dist
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            7z a -tzip "$dir-$label.zip" "$dir" > /dev/null
+            7z l "$dir-$label.zip"
+          else
+            zip -r -y -q "$dir-$label.zip" "$dir"
+            # 実行ファイルの権限が残っているか（-rwxr-xr-x）を確かめられるよう一覧を出す
+            unzip -Z "$dir-$label.zip"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: variable-piano-${{ matrix.name }}
-          path: dist
+          path: dist/*.zip
 
   release:
     name: Release
@@ -111,16 +121,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
-
-      - name: Create zip archives
-        run: |
-          mkdir release
-          for a in artifacts/*; do
-            name=$(basename "$a")
-            (cd "$a" && zip -r -y "../../release/$name-$GITHUB_REF_NAME.zip" .)
-          done
-          ls -la release
+          path: release
+          merge-multiple: true
 
       - name: Create GitHub release
         env:
