@@ -6,7 +6,9 @@
 //! 44.1 kHz・16 bit・ステレオ。全トラック・全チャンネルのノートとサステインペダル（CC64）を鳴らす。
 //! パラメータは既定値で、`stretch=0`・`space=3`（0 = Off … 5 = Church）・`space_mix=0.3`・
 //! `unison=3`・`bichord_from=30`・`trichord_from=48`・`undamped_from=90`・`resonance=0.3`・
-//! `noise=0.3`・`log_b=-3.5` を上書きできる。
+//! `noise=0.3`・`log_b=-3.5`・`stiffness_tracking`・`decay`・`hf_damp`・`hardness`・`strike_pos`・`hammer_mass`・
+//! `detune_cents`・`body_size`・`body_mix` を上書きできる。
+//! `preset=名前` を最初に書くと、組み込みプリセットの音から始める（例: `"preset=Studio Grand"`）。
 //! 書き出しは最大のピークが −1 dBFS になるよう音量をそろえる（元のピークを表示する）。
 
 use std::io::Write;
@@ -41,6 +43,14 @@ fn main() {
     let mut patch = Patch::default();
     for kv in a.iter().skip(3) {
         let (k, v) = kv.split_once('=').expect("name=value");
+        if k == "preset" {
+            let entry = variable_piano::preset::factory()
+                .into_iter()
+                .find(|e| e.preset.name == v)
+                .unwrap_or_else(|| panic!("no factory preset named {v}"));
+            patch = variable_piano::preset::patch_of(&entry.preset);
+            continue;
+        }
         let v: f32 = v.parse().expect("value");
         let p = &mut patch;
         match k {
@@ -54,9 +64,20 @@ fn main() {
             "resonance" => p.resonance = v,
             "noise" => p.noise = v,
             "log_b" => p.log_b = v,
+            "stiffness_tracking" => p.stiffness_tracking = v,
+            "decay" => p.decay = v,
+            "hf_damp" => p.hf_damp = v,
+            "hardness" => p.hardness = v,
+            "strike_pos" => p.strike_pos = v,
+            "hammer_mass" => p.hammer_mass = v,
+            "detune_cents" => p.detune_cents = v,
+            "body_size" => p.body_size = v,
+            "body_mix" => p.body_mix = v,
             _ => panic!("unknown parameter {k}"),
         }
     }
+    // Stiffness・Stretch を変えたら、伸びの表を作り直す
+    patch.refresh_stretch();
 
     let bytes = std::fs::read(&a[1]).expect("read midi");
     let events = parse_smf(&bytes);

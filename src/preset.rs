@@ -140,6 +140,39 @@ const FACTORY: &[Factory] = &[
         "Concert Grand in Hall",
         &[("hard", 0.55), ("body", 0.6), ("space", HALL), ("spacemix", 0.22), ("spacetail", 1.1)],
     ),
+    // 全長 2.7 m ほどのコンサートグランド。弦が長く（低音の B が小さい）、響板が大きく、よく伸びる。
+    // ハンマーは重めで、強弱の幅が広い。響板を大きくすると高域も下がるので（Body 0.8 では 2〜10 kHz が
+    // 5〜7 dB 暗かった）、0.7 にとどめ、ハンマーを少し硬くして輝きを保つ
+    piano(
+        "Big Concert Grand",
+        &[
+            ("stiff", -3.55),
+            ("decay", 26.0),
+            ("hard", 0.65),
+            ("hmass", 1.1),
+            ("detune", 0.15),
+            ("body", 0.7),
+            ("reso", 0.4),
+        ],
+    ),
+    // 全長 1.7 m ほどのスタジオ向けグランド。低音の弦が短い（B が大きく、伸びも大きい）、
+    // 響板が小さく、減衰が早い。明るく締まった音で、響板を通らない弦の音を多めにする
+    // （マイクを弦に近づけた録り方）。HF Damping を下げすぎると高音が金属的になる
+    piano(
+        "Studio Grand",
+        &[
+            ("stiff", -3.45),
+            ("stifftrk", 0.85),
+            ("decay", 16.0),
+            ("hfdamp", 0.09),
+            ("hard", 0.72),
+            ("hmass", 0.95),
+            ("detune", 0.3),
+            ("body", 0.35),
+            ("bodymix", 0.6),
+            ("reso", 0.25),
+        ],
+    ),
     piano("Bright Grand", &[("hard", 0.85), ("strike", 0.105), ("hfdamp", 0.05), ("space", ROOM), ("spacemix", 0.15)]),
     piano(
         "Dark Ballad Grand",
@@ -583,6 +616,69 @@ pub fn tuning_differs(preset: &Preset, params: &VariablePianoParams) -> bool {
     a4_differs || micro_differs
 }
 
+/// プリセットの値で `Patch` を作る（`VariablePianoParams::patch` と同じ対応。テストと、曲の書き出し
+/// （`examples/midi.rs`）で使う）
+pub fn patch_of(preset: &Preset) -> crate::patch::Patch {
+    let params = VariablePianoParams::default();
+    let mut p = crate::patch::Patch::default();
+    for (id, ptr, _) in params.param_map() {
+        let v = unsafe { ptr.preview_plain(target_normalized(preset, &id, ptr)) };
+        match id.as_str() {
+            "stiff" => p.log_b = v,
+            "stifftrk" => p.stiffness_tracking = v,
+            "clamp" => p.clamp = v,
+            "decay" => p.decay = v,
+            "hfdamp" => p.hf_damp = v,
+            "release" => p.release = v,
+            "strike" => p.strike_pos = v,
+            "hard" => p.hardness = v,
+            "hmass" => p.hammer_mass = v,
+            "impact" => p.impact = v,
+            "tvel" => p.timbre_velocity = v / 127.0,
+            "tfollow" => p.timbre_follow = v,
+            "velrange" => p.velocity_range_db = v,
+            "unison" => p.unison = v as usize,
+            "bichord" => p.bichord_from = v as u8,
+            "trichord" => p.trichord_from = v as u8,
+            "nodamper" => p.undamped_from = if v >= ALL_DAMPED { u8::MAX } else { v as u8 },
+            "detune" => p.detune_cents = v,
+            "bridge" => p.bridge_coupling = v,
+            "pol" => p.polarization = v,
+            "tmod" => p.tension_mod = v,
+            "body" => p.body_size = v,
+            "bodymix" => p.body_mix = v,
+            "reso" => p.resonance = v,
+            "noise" => p.noise = v,
+            "knock" => p.knock_level = v,
+            "keybed" => p.keybed_level = v,
+            "keyret" => p.key_return_level = v,
+            "damprub" => p.damper_level = v,
+            "space" => {
+                p.space = [
+                    crate::params::SpaceParam::Off,
+                    crate::params::SpaceParam::Room,
+                    crate::params::SpaceParam::Chamber,
+                    crate::params::SpaceParam::Hall,
+                    crate::params::SpaceParam::Plate,
+                    crate::params::SpaceParam::Church,
+                ][v as usize]
+                    .kind()
+            }
+            "spacemix" => p.space_mix = v,
+            "spacetail" => p.space_size = v,
+            "a4" => p.a4 = v,
+            "stretch" => p.stretch = v,
+            "gain" => p.gain = v,
+            other => panic!("parameter {other} is missing from patch_of"),
+        }
+    }
+    if let Some(m) = &preset.microtuning {
+        p.micro = m.map();
+    }
+    p.refresh_stretch();
+    p
+}
+
 /// プリセットでの、パラメータ `id` の 0 … 1 の値（書いていなければ既定値）
 unsafe fn target_normalized(preset: &Preset, id: &str, ptr: ParamPtr) -> f32 {
     match preset.params.get(id) {
@@ -688,67 +784,6 @@ mod tests {
         }
     }
 
-    /// プリセットの値で `Patch` を作る（テスト用。`VariablePianoParams::patch` と同じ対応）
-    fn patch_of(preset: &Preset) -> crate::patch::Patch {
-        let params = VariablePianoParams::default();
-        let mut p = crate::patch::Patch::default();
-        for (id, ptr, _) in params.param_map() {
-            let v = unsafe { ptr.preview_plain(target_normalized(preset, &id, ptr)) };
-            match id.as_str() {
-                "stiff" => p.log_b = v,
-                "stifftrk" => p.stiffness_tracking = v,
-                "clamp" => p.clamp = v,
-                "decay" => p.decay = v,
-                "hfdamp" => p.hf_damp = v,
-                "release" => p.release = v,
-                "strike" => p.strike_pos = v,
-                "hard" => p.hardness = v,
-                "hmass" => p.hammer_mass = v,
-                "impact" => p.impact = v,
-                "tvel" => p.timbre_velocity = v / 127.0,
-                "tfollow" => p.timbre_follow = v,
-                "velrange" => p.velocity_range_db = v,
-                "unison" => p.unison = v as usize,
-                "bichord" => p.bichord_from = v as u8,
-                "trichord" => p.trichord_from = v as u8,
-                "nodamper" => p.undamped_from = if v >= ALL_DAMPED { u8::MAX } else { v as u8 },
-                "detune" => p.detune_cents = v,
-                "bridge" => p.bridge_coupling = v,
-                "pol" => p.polarization = v,
-                "tmod" => p.tension_mod = v,
-                "body" => p.body_size = v,
-                "bodymix" => p.body_mix = v,
-                "reso" => p.resonance = v,
-                "noise" => p.noise = v,
-                "knock" => p.knock_level = v,
-                "keybed" => p.keybed_level = v,
-                "keyret" => p.key_return_level = v,
-                "damprub" => p.damper_level = v,
-                "space" => {
-                    p.space = [
-                        crate::params::SpaceParam::Off,
-                        crate::params::SpaceParam::Room,
-                        crate::params::SpaceParam::Chamber,
-                        crate::params::SpaceParam::Hall,
-                        crate::params::SpaceParam::Plate,
-                        crate::params::SpaceParam::Church,
-                    ][v as usize]
-                        .kind()
-                }
-                "spacemix" => p.space_mix = v,
-                "spacetail" => p.space_size = v,
-                "a4" => p.a4 = v,
-                "stretch" => p.stretch = v,
-                "gain" => p.gain = v,
-                other => panic!("parameter {other} is missing from patch_of"),
-            }
-        }
-        if let Some(m) = &preset.microtuning {
-            p.micro = m.map();
-        }
-        p.refresh_stretch();
-        p
-    }
 
     /// どの組み込みプリセットも、低音・中音・高音を弱・強で鳴らして、無音にも過大にもならない
     #[test]
