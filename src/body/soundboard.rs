@@ -43,6 +43,9 @@ pub struct Soundboard {
     input_frame: [f32; N_MODES],
     wl: [f32; N_MODES],
     wr: [f32; N_MODES],
+    /// 左右の重みの補正（`equalize` で一度だけ求める）
+    eq_l: [f32; N_MODES],
+    eq_r: [f32; N_MODES],
     /// FIR のタップ数
     fir_len: usize,
     fir_l: Box<[f32]>,
@@ -69,6 +72,8 @@ impl Soundboard {
             input_frame: [0.0; N_MODES],
             wl: [0.0; N_MODES],
             wr: [0.0; N_MODES],
+            eq_l: [1.0; N_MODES],
+            eq_r: [1.0; N_MODES],
             fir_len,
             fir_l: vec![0.0; fir_len].into_boxed_slice(),
             fir_r: vec![0.0; fir_len].into_boxed_slice(),
@@ -78,6 +83,7 @@ impl Soundboard {
             radiation_r: [DcBlocker::default(); 2],
         };
         sb.configure(0.5);
+        sb.equalize();
         sb
     }
 
@@ -126,10 +132,11 @@ impl Soundboard {
             let hi = 1.0 / (1.0 + (f / (4000.0 * scale)).powi(2));
             let amp = lo * hi * (0.6 + 0.4 * rng.uniform());
             self.input[m] = 1.0 - r;
-            self.wl[m] = amp * rng.bipolar().signum();
-            self.wr[m] = amp * rng.bipolar().signum();
+            self.wl[m] = amp * rng.bipolar().signum() * self.eq_l[m];
+            self.wr[m] = amp * rng.bipolar().signum() * self.eq_r[m];
             // 白色入力に対する出力パワー（共振器 1/(1−r²)·(1−r)² ≈ (1−r)/2）
-            power += amp * amp * (1.0 - r) * (1.0 - r) / (1.0 - r * r);
+            let w2 = 0.5 * (self.wl[m] * self.wl[m] + self.wr[m] * self.wr[m]);
+            power += w2 * (1.0 - r) * (1.0 - r) / (1.0 - r * r);
         }
         // モード列全体で、白色入力の利得をおおよそ 1 に。白色ノイズのパワーは帯域幅（fs）に
         // 比例するので、48 kHz のときの値に揃える（そうしないと fs で響板の音量が変わる）
@@ -179,6 +186,84 @@ impl Soundboard {
             let at = |p: &[f32; PROTO_LEN], j: usize| p.get(j).copied().unwrap_or(0.0);
             self.fir_l[i] = gl * (at(&proto_l, j) + frac * (at(&proto_l, j + 1) - at(&proto_l, j)));
             self.fir_r[i] = gr * (at(&proto_r, j) + frac * (at(&proto_r, j + 1) - at(&proto_r, j)));
+        }
+    }
+
+    /// 重なり合うモードが打ち消し合ってできる、1/3 オクターブ幅の山と谷をならす。
+    ///
+    /// モードの符号は乱数なので、隣どうしが重なる帯域では足し合ったり打ち消し合ったりして、
+    /// 1/3 オクターブでならしても数 dB の山や谷が残る（種を変えると場所が変わり、曲の平均
+    /// スペクトルでは帯域ごとに 5〜10 dB 違った）。全部の鍵が同じ響板を通るので、それがどの音にも
+    /// 同じ色として付く。この種では 3.8 kHz あたりに 4〜5 dB の広い谷があり、曲の平均スペクトルで
+    /// 3.15 kHz → 4 kHz が約 10 dB 落ちて（弦の音だけなら約 3 dB）、高域が崖のように聞こえた。
+    ///
+    /// 実際の応答（符号つきの和）を 1/3 オクターブでならし、補正前に打ち消し合いがなかった場合
+    /// （パワーの和）をならしたものに近づくよう、各モードの重みを直す（3 回くり返すと ±1 dB ほどに
+    /// 収まる）。1/3 オクターブより細かい凸凹（響板らしさ）は残る。
+    /// モードの並びは響板サイズによらず（周波数が一様に縮むだけ）、補正は重みの倍率として持つので、
+    /// ここで一度だけ求めればよい（`configure` は音声スレッドで呼ばれるので、そこでは計算しない）
+    fn equalize(&mut self) {
+        use num_complex::Complex32;
+        const PER_OCT: usize = 96;
+        const HALF_WIN: usize = PER_OCT / 6; // ±1/6 オクターブ = 1/3 オクターブ幅
+        const F_LO: f32 = 60.0;
+        let fs = self.fs;
+        let f_top = (0.45 * fs).min(20_000.0);
+        let n_grid = ((f_top / F_LO).log2() * PER_OCT as f32) as usize + 1;
+        let grid_f = |k: usize| F_LO * 2f32.powf(k as f32 / PER_OCT as f32);
+        let smooth = |v: &[f64]| -> Vec<f64> {
+            let mut acc = vec![0.0f64; v.len() + 1];
+            for (k, x) in v.iter().enumerate() {
+                acc[k + 1] = acc[k] + x;
+            }
+            (0..v.len())
+                .map(|k| {
+                    let (a, b) = (k.saturating_sub(HALF_WIN), (k + HALF_WIN + 1).min(v.len()));
+                    (acc[b] - acc[a]) / (b - a) as f64
+                })
+                .collect()
+        };
+        // 目標: 補正前の重みで、打ち消し合いがない場合の応答（重みを変えると、符号つきの和も
+        // パワーの和も同じだけ変わるので、両者の比ではなく、この決まった目標に合わせる）
+        let mut target: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+        for _ in 0..3 {
+            for side in 0..2 {
+                let w = if side == 0 { self.wl } else { self.wr };
+                // 各周波数での、符号つきの和のパワーと、パワーの和
+                let mut coh = vec![0.0f64; n_grid];
+                let mut inc = vec![0.0f64; n_grid];
+                for (k, (c, i)) in coh.iter_mut().zip(inc.iter_mut()).enumerate() {
+                    let (sn, cs) = (-TAU * grid_f(k) / fs).sin_cos();
+                    let q = Complex32::new(cs, sn);
+                    let mut sum = Complex32::new(0.0, 0.0);
+                    let mut pow = 0.0f32;
+                    for m in 0..N_MODES {
+                        let p = Complex32::new(self.pr[m], self.pi[m]);
+                        // 複素共振器の虚部の伝達関数: b·r·sinθ·q / ((1 − p q)(1 − p̄ q))
+                        let h = q * (self.input[m] * self.pi[m] * w[m]) / ((1.0 - p * q) * (1.0 - p.conj() * q));
+                        sum += h;
+                        pow += h.norm_sqr();
+                    }
+                    *c = sum.norm_sqr() as f64;
+                    *i = pow as f64;
+                }
+                let coh = smooth(&coh);
+                if target[side].is_empty() {
+                    target[side] = smooth(&inc);
+                }
+                let inc = &target[side];
+                let eq = if side == 0 { &mut self.eq_l } else { &mut self.eq_r };
+                for m in 0..N_MODES {
+                    let f = self.pi[m].atan2(self.pr[m]) * fs / TAU;
+                    let k = (((f / F_LO).max(1.0).log2() * PER_OCT as f32).round() as usize).min(n_grid - 1);
+                    let g = (inc[k] / coh[k].max(1e-30)).sqrt() as f32;
+                    eq[m] *= g.clamp(0.5, 2.0);
+                }
+            }
+            // 直した重みで作り直す
+            let size = self.size;
+            self.size = f32::NAN;
+            self.configure(size);
         }
     }
 
