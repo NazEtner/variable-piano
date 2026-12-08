@@ -2612,7 +2612,7 @@ dependencies = [
 
 [[package]]
 name = "variable_piano"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cpal",
  "egui-baseview",
