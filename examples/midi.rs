@@ -3,7 +3,8 @@
 //! ```text
 //! cargo run --release --example midi -- <入力.mid> <出力.wav> [名前=値 ...]
 //! ```
-//! 44.1 kHz・16 bit・ステレオ。全トラック・全チャンネルのノートとサステインペダル（CC64）を鳴らす。
+//! 44.1 kHz・16 bit・ステレオ。全トラック・全チャンネルのノートとペダル
+//! （CC64 サステイン〈ハーフペダルを含む〉・CC66 ソステヌート・CC67 ソフト）を鳴らす。
 //! パラメータは既定値で、`stretch=0`・`space=3`（0 = Off … 5 = Church）・`space_mix=0.3`・
 //! `unison=3`・`bichord_from=30`・`trichord_from=48`・`undamped_from=90`・`resonance=0.3`・
 //! `noise=0.3`・`log_b=-3.5`・`stiffness_tracking`・`decay`・`hf_damp`・`hardness`・`strike_pos`・`hammer_mass`・
@@ -24,7 +25,9 @@ const TAIL: f64 = 5.0;
 enum Ev {
     On(u8, f32),
     Off(u8),
-    Sustain(bool),
+    Sustain(f32),
+    Sostenuto(bool),
+    Soft(f32),
 }
 
 fn main() {
@@ -100,7 +103,9 @@ fn main() {
             match events[next].1 {
                 Ev::On(note, vel) => e.note_on(note, vel),
                 Ev::Off(note) => e.note_off(note),
-                Ev::Sustain(down) => e.set_sustain(down),
+                Ev::Sustain(position) => e.set_sustain(position),
+                Ev::Sostenuto(down) => e.set_sostenuto(down),
+                Ev::Soft(amount) => e.set_soft(amount),
             }
             next += 1;
         }
@@ -214,7 +219,9 @@ fn parse_smf(b: &[u8]) -> Vec<(f64, Ev)> {
                     match kind {
                         0x90 if d2 > 0 => raw.push((tick, order, Ev::On(d1, d2 as f32 / 127.0))),
                         0x80 | 0x90 => raw.push((tick, order, Ev::Off(d1))),
-                        0xb0 if d1 == 64 => raw.push((tick, order, Ev::Sustain(d2 >= 64))),
+                        0xb0 if d1 == 64 => raw.push((tick, order, Ev::Sustain(d2 as f32 / 127.0))),
+                        0xb0 if d1 == 66 => raw.push((tick, order, Ev::Sostenuto(d2 >= 64))),
+                        0xb0 if d1 == 67 => raw.push((tick, order, Ev::Soft(d2 as f32 / 127.0))),
                         _ => {}
                     }
                 }

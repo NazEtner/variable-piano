@@ -1,10 +1,10 @@
 name: Build
 
-# main への push と PR ではビルドとテストだけ行い、成果物を Actions の Artifacts に置く。
+# main・dev への push と PR ではビルドとテストだけ行い、成果物を Actions の Artifacts に置く。
 # v で始まるタグ（例: v0.1.0）を push すると、加えて GitHub Release を作る。
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     tags: ['v*']
   pull_request:
   workflow_dispatch:

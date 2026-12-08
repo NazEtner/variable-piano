@@ -3,6 +3,7 @@
 //! ダンパーが上がっている弦（サステインペダル中の全弦、押さえているだけの鍵）は、
 //! 駒を通じて鳴っている音に共鳴する。88 鍵 × 低次の数本の部分音を
 //! 共振器の列として持ち、駒の力の総和で揺らす。ダンパーが下りている弦は強く減衰させる。
+//! ハーフペダルでは、ダンパーの上がり具合に応じて減衰と揺らされやすさをその間にする。
 //! 発音中のボイスと同じ鍵はボイス自身が鳴らしているので除く。
 
 use std::f32::consts::TAU;
@@ -28,7 +29,7 @@ pub struct Sympathetic {
     /// 計算する部分音の数（ダンパーが下りて静かになった鍵は 0）。最高音域はダンパーがなく
     /// いつも上がっているので、静かな鍵を飛ばさないと共鳴弦全体を毎サンプル計算し続けることになる
     n_run: [usize; N_KEYS],
-    any_undamped: bool,
+    any_lifted: bool,
     energy: f32,
 }
 
@@ -42,7 +43,7 @@ impl Sympathetic {
             input: Box::new([0.0; N]),
             n_active: [0; N_KEYS],
             n_run: [0; N_KEYS],
-            any_undamped: false,
+            any_lifted: false,
             energy: 0.0,
         }
     }
@@ -54,12 +55,12 @@ impl Sympathetic {
     }
 
     fn is_running(&self) -> bool {
-        self.any_undamped || self.energy > SILENCE
+        self.any_lifted || self.energy > SILENCE
     }
 
-    /// `undamped[note]`: ダンパーが上がっている鍵、`sounding[note]`: ボイスが鳴らしている鍵
-    pub fn update(&mut self, patch: &Patch, fs: f32, undamped: &[bool; 128], sounding: &[bool; 128]) {
-        self.any_undamped = patch.resonance > 0.0 && undamped.iter().any(|&u| u);
+    /// `lift[note]`: ダンパーが上がっている度合い 0…1、`sounding[note]`: ボイスが鳴らしている鍵
+    pub fn update(&mut self, patch: &Patch, fs: f32, lift: &[f32; 128], sounding: &[bool; 128]) {
+        self.any_lifted = patch.resonance > 0.0 && lift.iter().any(|&l| l > 0.0);
         if !self.is_running() {
             return;
         }
@@ -70,12 +71,13 @@ impl Sympathetic {
             let note = LOWEST as usize + key;
             let f1 = patch.hz(note as u8);
             let b = 10f32.powf(patch.log_b_for(note as u8));
-            let free = undamped[note] && !sounding[note];
-            let sigma1 = if free {
-                damping::sigma_from_t60(damping::fundamental_t60(patch.decay, f1))
-            } else {
-                sigma_damped
-            };
+            // 鳴っている鍵はボイス自身が鳴らすので、ここでは止めておく
+            let lifted = if sounding[note] { 0.0 } else { lift[note].clamp(0.0, 1.0) };
+            let free = lifted > 0.0;
+            // ダンパーの効き方はボイスと同じく、当たり方の 3 乗
+            let contact = 1.0 - lifted;
+            let sigma_free = damping::sigma_from_t60(damping::fundamental_t60(patch.decay, f1));
+            let sigma_damper = sigma_damped * contact * contact * contact;
             let base = key * N_PARTIALS;
             let mut n_act = 0;
             for h in 0..N_PARTIALS {
@@ -84,7 +86,7 @@ impl Sympathetic {
                     break;
                 }
                 let i = base + h;
-                let sigma = damping::mode_sigma(sigma1, patch.hf_damp, f).max(if free { 0.0 } else { sigma_damped });
+                let sigma = damping::mode_sigma(sigma_free, patch.hf_damp, f) + sigma_damper;
                 let r = (-sigma / fs).exp();
                 let (s, c) = (TAU * f / fs).sin_cos();
                 self.pr[i] = r * c;
@@ -92,7 +94,7 @@ impl Sympathetic {
                 // 鳴っている鍵とダンパーが下りた弦は揺らさない。
                 // (1 − r) で正規化して、ちょうど一致したときの応答を有限に保つ
                 self.input[i] = if free {
-                    patch.resonance * 0.3 * (1.0 - r) / (h + 1) as f32
+                    patch.resonance * 0.3 * lifted * (1.0 - r) / (h + 1) as f32
                 } else {
                     0.0
                 };

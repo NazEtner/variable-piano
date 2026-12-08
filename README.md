@@ -35,6 +35,9 @@ cargo run --release --bin variable_piano_standalone
 MIDI キーボードを使うときは `-- --midi-input <デバイス名>`、出力先は `-- --output-device <デバイス名>`
 （`-- --help` で一覧）。
 
+ペダルは CC64（サステイン、連続値を送るペダルではハーフペダルになる）、CC66（ソステヌート）、
+CC67（ソフト〈ウナ・コルダ〉）に対応する。
+
 ホストなしで音を確認する（WAV に書き出し、区間ごとの音量と速度を表示）:
 
 ```powershell
