@@ -3,7 +3,7 @@
 //! ```text
 //! cargo run --release --example render -- [出力.wav] [log10 B] [サンプルレート]
 //! ```
-//! 低音から高音までの単音、和音（ペダルあり）、強弱の比較を順に鳴らし、
+//! 低音から高音までの単音、和音（ペダルあり・ハーフペダル・ソステヌート）、ソフトペダル、強弱の比較を順に鳴らし、
 //! 区間ごとのピーク・RMS とリアルタイム比を表示する。
 
 use std::io::Write;
@@ -111,16 +111,56 @@ fn main() {
     }
 
     // ペダルを踏んで和音 → 離す
-    r.engine.set_sustain(true);
+    r.engine.set_sustain(1.0);
     for &note in &[36u8, 48, 55, 60, 64, 67, 72, 76] {
         r.engine.note_on(note, 0.7);
         r.engine.note_off(note);
         r.run(0.08);
     }
     let a = r.run(3.0);
-    r.engine.set_sustain(false);
+    r.engine.set_sustain(0.0);
     r.run(1.0);
     report("chord with pedal", a, 4.64);
+
+    // 同じ和音をハーフペダルで（高い部分音から先に消え、低音が残る）
+    r.engine.set_sustain(0.5);
+    for &note in &[36u8, 48, 55, 60, 64, 67, 72, 76] {
+        r.engine.note_on(note, 0.7);
+        r.engine.note_off(note);
+        r.run(0.08);
+    }
+    let a = r.run(3.0);
+    r.engine.set_sustain(0.0);
+    r.run(1.0);
+    report("chord with half pedal", a, 4.64);
+
+    // ソステヌート: 低音を押さえたまま踏み、上の和音はスタッカート
+    r.engine.note_on(36, 0.7);
+    r.run(0.1);
+    r.engine.set_sostenuto(true);
+    r.engine.note_off(36);
+    for &note in &[60u8, 64, 67] {
+        r.engine.note_on(note, 0.6);
+    }
+    r.run(0.2);
+    for &note in &[60u8, 64, 67] {
+        r.engine.note_off(note);
+    }
+    let a = r.run(2.0);
+    r.engine.set_sostenuto(false);
+    r.run(0.7);
+    report("sostenuto bass", a, 3.0);
+
+    // ソフトペダル（ウナ・コルダ）の有無で同じ音
+    for soft in [0.0f32, 1.0] {
+        r.engine.set_soft(soft);
+        r.engine.note_on(60, 0.7);
+        let a = r.run(1.5);
+        r.engine.note_off(60);
+        r.run(0.3);
+        report(&format!("C4 soft pedal {soft}"), a, 1.8);
+    }
+    r.engine.set_soft(0.0);
 
     // 鳴らしながら Stiffness を弦 → 棒へ動かす（この音源の売り）
     r.engine.note_on(57, 0.8);

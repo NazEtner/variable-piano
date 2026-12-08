@@ -62,7 +62,10 @@ impl VariablePiano {
             }
             NoteEvent::NoteOff { note, .. } => self.engine.note_off(note),
             NoteEvent::MidiCC { cc, value, .. } => match cc {
-                64 => self.engine.set_sustain(value >= 0.5),
+                // サステインは連続値のまま渡す（途中の位置がハーフペダル）
+                64 => self.engine.set_sustain(value),
+                66 => self.engine.set_sostenuto(value >= 0.5),
+                67 => self.engine.set_soft(value),
                 120 => self.engine.reset(),
                 123 => self.engine.all_notes_off(),
                 _ => {}
