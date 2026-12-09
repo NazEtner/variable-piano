@@ -29,6 +29,8 @@ use presets::PresetState;
 pub const WIDTH: u32 = 980;
 pub const HEIGHT: u32 = 720;
 const TOP_VIEW_HEIGHT: f32 = 150.0;
+/// ブラウザを出すとき、下に残す高さ（PC キーの行と鍵盤）
+const KEYBOARD_AREA: f32 = 140.0;
 
 const BACKGROUND: Color32 = Color32::from_rgb(28, 30, 36);
 const PANEL: Color32 = Color32::from_rgb(38, 41, 49);
@@ -84,94 +86,100 @@ pub fn create(params: Arc<VariablePianoParams>, shared: Arc<SharedState>) -> Opt
                         tabs(ui, &mut state.tab);
                         presets::preset_bar(ui, &params, setter, &mut state.presets, &mut state.micro);
                     });
-                    let size = Vec2::new(ui.available_width(), TOP_VIEW_HEIGHT);
-                    match state.tab {
-                        Tab::Partials => {
-                            let note = shared.last_note.load(Ordering::Relaxed);
-                            partials::partial_view(ui, size, &params, note);
+                    if presets::browser_open(&state.presets) {
+                        // ブラウザはノブの場所に、鍵盤の上まで出す
+                        let size = Vec2::new(ui.available_width(), (ui.available_height() - KEYBOARD_AREA).max(240.0));
+                        presets::browser_panel(ui, size, &params, setter, &mut state.presets, &mut state.micro);
+                    } else {
+                        let size = Vec2::new(ui.available_width(), TOP_VIEW_HEIGHT);
+                        match state.tab {
+                            Tab::Partials => {
+                                let note = shared.last_note.load(Ordering::Relaxed);
+                                partials::partial_view(ui, size, &params, note);
+                            }
+                            Tab::Microtone => microtone::microtone_view(ui, size, &params, &shared, &mut state.micro),
                         }
-                        Tab::Microtone => microtone::microtone_view(ui, size, &params, &shared, &mut state.micro),
-                    }
-                    ui.add_space(8.0);
+                        ui.add_space(8.0);
 
-                    let p = &*params;
-                    ui.horizontal(|ui| {
-                        group(ui, "STRING", STRING, |ui| {
-                            knob(ui, "Stiffness", &p.stiffness, setter, STRING);
-                            knob(ui, "Tracking", &p.stiffness_tracking, setter, STRING);
-                            knob(ui, "Clamp", &p.clamp, setter, STRING);
-                            knob(ui, "Decay", &p.decay, setter, STRING);
-                            knob(ui, "HF Damp", &p.hf_damping, setter, STRING);
-                            knob(ui, "Release", &p.release, setter, STRING);
-                            knob(ui, "No Damper", &p.undamped_from, setter, STRING)
-                                .on_hover_text("Keys from here up have no dampers and ring on after release");
+                        let p = &*params;
+                        ui.horizontal(|ui| {
+                            group(ui, "STRING", STRING, |ui| {
+                                knob(ui, "Stiffness", &p.stiffness, setter, STRING);
+                                knob(ui, "Tracking", &p.stiffness_tracking, setter, STRING);
+                                knob(ui, "Clamp", &p.clamp, setter, STRING);
+                                knob(ui, "Decay", &p.decay, setter, STRING);
+                                knob(ui, "HF Damp", &p.hf_damping, setter, STRING);
+                                knob(ui, "Release", &p.release, setter, STRING);
+                                knob(ui, "No Damper", &p.undamped_from, setter, STRING)
+                                    .on_hover_text("Keys from here up have no dampers and ring on after release");
+                            });
+                            group(ui, "HAMMER", HAMMER, |ui| {
+                                knob(ui, "Strike Pos", &p.strike_pos, setter, HAMMER);
+                                knob(ui, "Hardness", &p.hardness, setter, HAMMER);
+                                knob(ui, "Mass", &p.hammer_mass, setter, HAMMER);
+                                knob(ui, "Impact", &p.impact, setter, HAMMER)
+                                    .on_hover_text("Level of the hammer hitting the string: the bright part of the first few tens of ms (100 % = as modelled)");
+                            });
+                            // 下の段は TUNING の Stretch で幅いっぱいなので、出力はここに置く
+                            group(ui, "OUTPUT", OUTPUT, |ui| {
+                                knob(ui, "Gain", &p.gain, setter, OUTPUT);
+                            });
                         });
-                        group(ui, "HAMMER", HAMMER, |ui| {
-                            knob(ui, "Strike Pos", &p.strike_pos, setter, HAMMER);
-                            knob(ui, "Hardness", &p.hardness, setter, HAMMER);
-                            knob(ui, "Mass", &p.hammer_mass, setter, HAMMER);
-                            knob(ui, "Impact", &p.impact, setter, HAMMER)
-                                .on_hover_text("Level of the hammer hitting the string: the bright part of the first few tens of ms (100 % = as modelled)");
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            group(ui, "UNISON & BRIDGE", UNISON, |ui| {
+                                knob(ui, "Unison", &p.unison, setter, UNISON)
+                                    .on_hover_text("Maximum number of strings per key");
+                                knob(ui, "2 Str From", &p.bichord_from, setter, UNISON)
+                                    .on_hover_text("Lowest key with two strings (keys below have one)");
+                                knob(ui, "3 Str From", &p.trichord_from, setter, UNISON)
+                                    .on_hover_text("Lowest key with three strings");
+                                knob(ui, "Detune", &p.detune, setter, UNISON);
+                                knob(ui, "Bridge", &p.bridge_coupling, setter, UNISON);
+                                knob(ui, "Polariz.", &p.polarization, setter, UNISON);
+                                knob(ui, "Tension", &p.tension_mod, setter, UNISON);
+                            });
+                            group(ui, "BODY", BODY, |ui| {
+                                knob(ui, "Body", &p.body_size, setter, BODY);
+                                knob(ui, "Body Mix", &p.body_mix, setter, BODY);
+                                knob(ui, "Resonance", &p.resonance, setter, BODY);
+                            });
+                            group(ui, "VELOCITY", VELOCITY, |ui| {
+                                knob(ui, "Timbre Vel", &p.timbre_velocity, setter, VELOCITY)
+                                    .on_hover_text("Velocity whose timbre is used when Timbre Follow is below 100 %");
+                                knob(ui, "Follow", &p.timbre_follow, setter, VELOCITY).on_hover_text(
+                                    "How far the timbre follows the played velocity (0 % = always the Timbre Vel timbre, only the volume changes)",
+                                );
+                                knob(ui, "Range", &p.velocity_range, setter, VELOCITY)
+                                    .on_hover_text("Volume difference between the softest and the hardest velocity (26 dB = natural, 0 dB = constant volume)");
+                            });
                         });
-                        // 下の段は TUNING の Stretch で幅いっぱいなので、出力はここに置く
-                        group(ui, "OUTPUT", OUTPUT, |ui| {
-                            knob(ui, "Gain", &p.gain, setter, OUTPUT);
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            group(ui, "SPACE", SPACE, |ui| {
+                                knob(ui, "Type", &p.space, setter, SPACE);
+                                knob(ui, "Mix", &p.space_mix, setter, SPACE);
+                                knob(ui, "Tail", &p.space_tail, setter, SPACE);
+                            });
+                            group(ui, "NOISE", NOISE, |ui| {
+                                knob(ui, "Noise", &p.noise, setter, NOISE).on_hover_text("Overall level of all noises");
+                                knob(ui, "Knock", &p.knock_level, setter, NOISE)
+                                    .on_hover_text("Hammer blow heard through the case");
+                                knob(ui, "Keybed", &p.keybed_level, setter, NOISE)
+                                    .on_hover_text("Key hitting the keybed when struck");
+                                knob(ui, "Key Return", &p.key_return_level, setter, NOISE)
+                                    .on_hover_text("Key returning when released");
+                                knob(ui, "Damper", &p.damper_level, setter, NOISE)
+                                    .on_hover_text("Damper felt rubbing the string when it lands");
+                            });
+                            group(ui, "TUNING", TUNING, |ui| {
+                                knob(ui, "A4 [Hz]", &p.tuning, setter, TUNING);
+                                knob(ui, "Stretch", &p.stretch, setter, TUNING)
+                                    .on_hover_text("Stretched octaves that follow the string inharmonicity (0 % = equal temperament)");
+                                fine_tuning(ui, &p.tuning, setter);
+                            });
                         });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        group(ui, "UNISON & BRIDGE", UNISON, |ui| {
-                            knob(ui, "Unison", &p.unison, setter, UNISON)
-                                .on_hover_text("Maximum number of strings per key");
-                            knob(ui, "2 Str From", &p.bichord_from, setter, UNISON)
-                                .on_hover_text("Lowest key with two strings (keys below have one)");
-                            knob(ui, "3 Str From", &p.trichord_from, setter, UNISON)
-                                .on_hover_text("Lowest key with three strings");
-                            knob(ui, "Detune", &p.detune, setter, UNISON);
-                            knob(ui, "Bridge", &p.bridge_coupling, setter, UNISON);
-                            knob(ui, "Polariz.", &p.polarization, setter, UNISON);
-                            knob(ui, "Tension", &p.tension_mod, setter, UNISON);
-                        });
-                        group(ui, "BODY", BODY, |ui| {
-                            knob(ui, "Body", &p.body_size, setter, BODY);
-                            knob(ui, "Body Mix", &p.body_mix, setter, BODY);
-                            knob(ui, "Resonance", &p.resonance, setter, BODY);
-                        });
-                        group(ui, "VELOCITY", VELOCITY, |ui| {
-                            knob(ui, "Timbre Vel", &p.timbre_velocity, setter, VELOCITY)
-                                .on_hover_text("Velocity whose timbre is used when Timbre Follow is below 100 %");
-                            knob(ui, "Follow", &p.timbre_follow, setter, VELOCITY).on_hover_text(
-                                "How far the timbre follows the played velocity (0 % = always the Timbre Vel timbre, only the volume changes)",
-                            );
-                            knob(ui, "Range", &p.velocity_range, setter, VELOCITY)
-                                .on_hover_text("Volume difference between the softest and the hardest velocity (26 dB = natural, 0 dB = constant volume)");
-                        });
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        group(ui, "SPACE", SPACE, |ui| {
-                            knob(ui, "Type", &p.space, setter, SPACE);
-                            knob(ui, "Mix", &p.space_mix, setter, SPACE);
-                            knob(ui, "Tail", &p.space_tail, setter, SPACE);
-                        });
-                        group(ui, "NOISE", NOISE, |ui| {
-                            knob(ui, "Noise", &p.noise, setter, NOISE).on_hover_text("Overall level of all noises");
-                            knob(ui, "Knock", &p.knock_level, setter, NOISE)
-                                .on_hover_text("Hammer blow heard through the case");
-                            knob(ui, "Keybed", &p.keybed_level, setter, NOISE)
-                                .on_hover_text("Key hitting the keybed when struck");
-                            knob(ui, "Key Return", &p.key_return_level, setter, NOISE)
-                                .on_hover_text("Key returning when released");
-                            knob(ui, "Damper", &p.damper_level, setter, NOISE)
-                                .on_hover_text("Damper felt rubbing the string when it lands");
-                        });
-                        group(ui, "TUNING", TUNING, |ui| {
-                            knob(ui, "A4 [Hz]", &p.tuning, setter, TUNING);
-                            knob(ui, "Stretch", &p.stretch, setter, TUNING)
-                                .on_hover_text("Stretched octaves that follow the string inharmonicity (0 % = equal temperament)");
-                            fine_tuning(ui, &p.tuning, setter);
-                        });
-                    });
+                    }
                     ui.add_space(4.0);
                     state.pc_keys.status(ui, &shared);
                     let height = ui.available_height().clamp(60.0, 110.0);

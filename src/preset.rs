@@ -37,6 +37,9 @@ pub struct Preset {
     /// 微分音の設定（`None` なら 12 平均律）
     #[serde(default)]
     pub microtuning: Option<MicroTuning>,
+    /// 音の性格の印（ブラウザの Character 欄で絞り込む。`TAGS` の語）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// プロジェクトに保存する「今のプリセット」
@@ -86,6 +89,8 @@ pub enum Category {
 }
 
 impl Category {
+    pub const ALL: [Category; 4] = [Category::Piano, Category::Morph, Category::Tuning, Category::Utility];
+
     pub fn name(self) -> &'static str {
         match self {
             Category::Piano => "Piano",
@@ -99,11 +104,37 @@ impl Category {
 struct Factory {
     category: Category,
     name: &'static str,
+    /// 音の性格（`TAGS` の語）
+    tags: &'static [&'static str],
     /// 既定値から変える値（id, 実際の値）
     values: &'static [(&'static str, f32)],
     /// 微分音の指定（`microtone::parse` が読める文）
     micro: Option<&'static str>,
 }
+
+impl Factory {
+    const fn tags(self, tags: &'static [&'static str]) -> Self {
+        Factory { tags, ..self }
+    }
+}
+
+/// 音の性格の印（ブラウザの Character 欄はこの順に並べる）
+pub const NATURAL: &str = "Natural";
+pub const BRIGHT: &str = "Bright";
+pub const DARK: &str = "Dark";
+pub const SOFT: &str = "Soft";
+pub const RICH: &str = "Rich";
+pub const VINTAGE: &str = "Vintage";
+pub const DETUNED: &str = "Detuned";
+pub const PURE: &str = "Pure";
+pub const METALLIC: &str = "Metallic";
+pub const BELL: &str = "Bell";
+pub const SUSTAIN: &str = "Long Sustain";
+pub const SHORT: &str = "Short";
+pub const MICROTONAL: &str = "Microtonal";
+pub const EVEN: &str = "Even Dynamics";
+pub const TAGS: &[&str] =
+    &[NATURAL, BRIGHT, DARK, SOFT, RICH, VINTAGE, DETUNED, PURE, METALLIC, BELL, SUSTAIN, SHORT, MICROTONAL, EVEN];
 
 /// Space の値（`SpaceParam` の並び順）
 const ROOM: f32 = 1.0;
@@ -117,29 +148,29 @@ const ALL_DAMPED: f32 = 109.0;
 const UNDAMPED_FROM_C4: f32 = 60.0;
 
 const fn piano(name: &'static str, values: &'static [(&'static str, f32)]) -> Factory {
-    Factory { category: Category::Piano, name, values, micro: None }
+    Factory { category: Category::Piano, name, tags: &[], values, micro: None }
 }
 
 const fn morph(name: &'static str, values: &'static [(&'static str, f32)]) -> Factory {
-    Factory { category: Category::Morph, name, values, micro: None }
+    Factory { category: Category::Morph, name, tags: &[], values, micro: None }
 }
 
 const fn tuning(name: &'static str, values: &'static [(&'static str, f32)], micro: Option<&'static str>) -> Factory {
-    Factory { category: Category::Tuning, name, values, micro }
+    Factory { category: Category::Tuning, name, tags: &[], values, micro }
 }
 
 const fn utility(name: &'static str, values: &'static [(&'static str, f32)]) -> Factory {
-    Factory { category: Category::Utility, name, values, micro: None }
+    Factory { category: Category::Utility, name, tags: &[], values, micro: None }
 }
 
 /// 分類ごとにまとめて並べる（プルダウンもこの順）。初めは既定値そのもの
 const FACTORY: &[Factory] = &[
     // --- ピアノ ---
-    piano("Grand Piano", &[]),
+    piano("Grand Piano", &[]).tags(&[NATURAL]),
     piano(
         "Concert Grand in Hall",
         &[("hard", 0.55), ("body", 0.6), ("space", HALL), ("spacemix", 0.22), ("spacetail", 1.1)],
-    ),
+    ).tags(&[NATURAL]),
     // 全長 2.7 m ほどのコンサートグランド。弦が長く（低音の B が小さい）、響板が大きく、よく伸びる。
     // ハンマーは重めで、強弱の幅が広い。響板を大きくすると高域も下がるので（Body 0.8 では 2〜10 kHz が
     // 5〜7 dB 暗かった）、0.7 にとどめ、ハンマーを少し硬くして輝きを保つ
@@ -154,7 +185,7 @@ const FACTORY: &[Factory] = &[
             ("body", 0.7),
             ("reso", 0.4),
         ],
-    ),
+    ).tags(&[NATURAL, RICH, SUSTAIN]),
     // 全長 1.7 m ほどのスタジオ向けグランド。低音の弦が短い（B が大きく、伸びも大きい）、
     // 響板が小さく、減衰が早い。明るく締まった音で、響板を通らない弦の音を多めにする
     // （マイクを弦に近づけた録り方）。HF Damping を下げすぎると高音が金属的になる
@@ -172,13 +203,13 @@ const FACTORY: &[Factory] = &[
             ("bodymix", 0.6),
             ("reso", 0.25),
         ],
-    ),
-    piano("Bright Grand", &[("hard", 0.85), ("strike", 0.105), ("hfdamp", 0.05), ("space", ROOM), ("spacemix", 0.15)]),
+    ).tags(&[NATURAL, BRIGHT]),
+    piano("Bright Grand", &[("hard", 0.85), ("strike", 0.105), ("hfdamp", 0.05), ("space", ROOM), ("spacemix", 0.15)]).tags(&[BRIGHT]),
     piano(
         "Dark Ballad Grand",
         &[("hard", 0.35), ("hfdamp", 0.25), ("reso", 0.5), ("space", HALL), ("spacemix", 0.3), ("spacetail", 1.4)],
-    ),
-    piano("Close-Mic Pop", &[("hard", 0.75), ("bodymix", 0.4), ("noise", 0.5)]),
+    ).tags(&[DARK, RICH]),
+    piano("Close-Mic Pop", &[("hard", 0.75), ("bodymix", 0.4), ("noise", 0.5)]).tags(&[BRIGHT]),
     piano(
         "Soft Felt",
         &[
@@ -191,7 +222,7 @@ const FACTORY: &[Factory] = &[
             ("space", CHAMBER),
             ("spacemix", 0.2),
         ],
-    ),
+    ).tags(&[SOFT, DARK]),
     piano(
         "Muted Felt",
         &[
@@ -206,7 +237,7 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.15),
         ],
-    ),
+    ).tags(&[SOFT, DARK, SHORT]),
     piano(
         "Upright",
         &[
@@ -220,7 +251,7 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.18),
         ],
-    ),
+    ).tags(&[NATURAL, VINTAGE]),
     piano(
         "Old Upright",
         &[
@@ -237,7 +268,7 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.15),
         ],
-    ),
+    ).tags(&[VINTAGE, DETUNED, DARK]),
     piano(
         "Honky-Tonk",
         &[
@@ -250,12 +281,12 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.15),
         ],
-    ),
-    piano("Church Grand", &[("hard", 0.45), ("space", CHURCH), ("spacemix", 0.35), ("spacetail", 1.3)]),
+    ).tags(&[VINTAGE, DETUNED]),
+    piano("Church Grand", &[("hard", 0.45), ("space", CHURCH), ("spacemix", 0.35), ("spacetail", 1.3)]).tags(&[NATURAL, RICH]),
     // C5 から上はダンパーがなく、共鳴弦がよく鳴る
-    piano("Open Strings", &[("reso", 0.8), ("nodamper", 72.0), ("release", 0.5), ("space", CHAMBER), ("spacemix", 0.25)]),
+    piano("Open Strings", &[("reso", 0.8), ("nodamper", 72.0), ("release", 0.5), ("space", CHAMBER), ("spacemix", 0.25)]).tags(&[RICH, SUSTAIN]),
     // --- 弦と棒のあいだ ---
-    morph("Ideal String", &[("stiff", -6.0), ("stifftrk", 0.0), ("detune", 0.0), ("noise", 0.1), ("stretch", 0.0)]),
+    morph("Ideal String", &[("stiff", -6.0), ("stifftrk", 0.0), ("detune", 0.0), ("noise", 0.1), ("stretch", 0.0)]).tags(&[PURE]),
     morph(
         "Hammered Harp",
         &[
@@ -272,7 +303,7 @@ const FACTORY: &[Factory] = &[
             ("space", HALL),
             ("spacemix", 0.25),
         ],
-    ),
+    ).tags(&[PURE, BRIGHT]),
     morph(
         "Hammered Dulcimer",
         &[
@@ -288,8 +319,8 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.2),
         ],
-    ),
-    morph("Metallic Piano", &[("stiff", -1.0), ("hfdamp", 0.05)]),
+    ).tags(&[BRIGHT, DETUNED, METALLIC]),
+    morph("Metallic Piano", &[("stiff", -1.0), ("hfdamp", 0.05)]).tags(&[METALLIC, BRIGHT]),
     morph(
         "Toy Piano",
         &[
@@ -307,7 +338,7 @@ const FACTORY: &[Factory] = &[
             ("knock", 1.5),
             ("stretch", 0.0),
         ],
-    ),
+    ).tags(&[METALLIC, SHORT]),
     morph(
         "Celesta-like",
         &[
@@ -324,7 +355,7 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.2),
         ],
-    ),
+    ).tags(&[BELL, SOFT]),
     morph(
         "Music Box",
         &[
@@ -342,7 +373,7 @@ const FACTORY: &[Factory] = &[
             ("space", ROOM),
             ("spacemix", 0.25),
         ],
-    ),
+    ).tags(&[BELL, SHORT]),
     morph(
         "Metal Bars",
         &[
@@ -360,7 +391,7 @@ const FACTORY: &[Factory] = &[
             ("space", PLATE),
             ("spacemix", 0.3),
         ],
-    ),
+    ).tags(&[METALLIC, BELL]),
     morph(
         "Soft Mallet Bars",
         &[
@@ -379,7 +410,7 @@ const FACTORY: &[Factory] = &[
             ("space", HALL),
             ("spacemix", 0.3),
         ],
-    ),
+    ).tags(&[SOFT, BELL]),
     morph(
         "Glass",
         &[
@@ -398,7 +429,7 @@ const FACTORY: &[Factory] = &[
             ("space", HALL),
             ("spacemix", 0.35),
         ],
-    ),
+    ).tags(&[BELL, SUSTAIN, BRIGHT]),
     morph(
         "Bell Tower",
         &[
@@ -415,7 +446,7 @@ const FACTORY: &[Factory] = &[
             ("space", CHURCH),
             ("spacemix", 0.4),
         ],
-    ),
+    ).tags(&[BELL, SUSTAIN, METALLIC]),
     morph(
         "Endless Pad",
         &[
@@ -430,19 +461,19 @@ const FACTORY: &[Factory] = &[
             ("spacemix", 0.4),
             ("spacetail", 1.5),
         ],
-    ),
+    ).tags(&[SUSTAIN, RICH]),
     // --- 調律 ---
-    tuning("Baroque A415", &[("a4", 415.0), ("space", CHAMBER), ("spacemix", 0.2)], None),
-    tuning("Pure Octaves", &[("stretch", 0.0)], None),
-    tuning("Wide Stretch", &[("stretch", 1.6)], None),
-    tuning("Quarter-Tone Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("24平均律")),
-    tuning("19-EDO Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("19 EDO")),
-    tuning("31-EDO Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("31 EDO")),
+    tuning("Baroque A415", &[("a4", 415.0), ("space", CHAMBER), ("spacemix", 0.2)], None).tags(&[NATURAL, VINTAGE]),
+    tuning("Pure Octaves", &[("stretch", 0.0)], None).tags(&[NATURAL, PURE]),
+    tuning("Wide Stretch", &[("stretch", 1.6)], None).tags(&[NATURAL, BRIGHT]),
+    tuning("Quarter-Tone Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("24平均律")).tags(&[MICROTONAL]),
+    tuning("19-EDO Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("19 EDO")).tags(&[MICROTONAL]),
+    tuning("31-EDO Grand", &[("space", CHAMBER), ("spacemix", 0.2)], Some("31 EDO")).tags(&[MICROTONAL]),
     // --- 演奏・録音向け ---
     // 音色はいつもベロシティ 80 のもので、ベロシティは音量だけを変える
-    utility("Fixed Timbre Grand", &[("tfollow", 0.0)]),
+    utility("Fixed Timbre Grand", &[("tfollow", 0.0)]).tags(&[NATURAL, EVEN]),
     // 強弱の差を小さくする（打ち込み・練習向け）
-    utility("Even Velocity", &[("tfollow", 0.0), ("velrange", 12.0)]),
+    utility("Even Velocity", &[("tfollow", 0.0), ("velrange", 12.0)]).tags(&[NATURAL, EVEN]),
 ];
 
 /// 組み込みのプリセット
@@ -458,11 +489,48 @@ pub fn factory() -> Vec<Entry> {
                     let request = microtone::parse(text).expect("factory microtuning must parse");
                     request.tuning(text, &MicroTuning::default())
                 }),
+                tags: f.tags.iter().map(|t| (*t).to_owned()).collect(),
             },
             path: None,
             category: Some(f.category),
         })
         .collect()
+}
+
+/// Space の種類の名前（`SpaceParam` の並び順。Off は「響きを足さない」の意味で Dry と呼ぶ）
+pub const SPACE_NAMES: [&str; 6] = ["Dry", "Room", "Chamber", "Hall", "Plate", "Church"];
+
+/// プリセットの Space の名前（書いていなければ既定の Off）
+pub fn space_name(preset: &Preset) -> &'static str {
+    let v = preset.params.get("space").copied().filter(|v| v.is_finite()).unwrap_or(0.0);
+    SPACE_NAMES[(v.round().max(0.0) as usize).min(SPACE_NAMES.len() - 1)]
+}
+
+/// お気に入りのファイル（プリセットのフォルダの隣）
+fn favorites_path() -> Option<PathBuf> {
+    Some(user_dir()?.parent()?.join("favorites.json"))
+}
+
+/// お気に入りのプリセット（ファイルがなければ空）
+pub fn load_favorites() -> Vec<PresetRef> {
+    favorites_path().map(|p| read_favorites(&p)).unwrap_or_default()
+}
+
+fn read_favorites(path: &Path) -> Vec<PresetRef> {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn save_favorites(list: &[PresetRef]) -> std::io::Result<()> {
+    let path = favorites_path().ok_or_else(|| std::io::Error::other("no folder for user settings"))?;
+    write_favorites(&path, list)
+}
+
+fn write_favorites(path: &Path, list: &[PresetRef]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(list).map_err(std::io::Error::other)?;
+    std::fs::write(path, text)
 }
 
 /// ユーザーのプリセットを置くフォルダ
@@ -557,6 +625,7 @@ pub fn capture(params: &VariablePianoParams, name: &str) -> Preset {
         version: FORMAT_VERSION,
         params: values,
         microtuning: Some(micro),
+        tags: Vec::new(),
     }
 }
 
@@ -771,6 +840,33 @@ mod tests {
         assert_eq!(p.version, 0);
         assert!(p.microtuning.is_none());
         assert_eq!(p.params["stiff"], -2.0);
+    }
+
+    /// 組み込みのプリセットには性格の印があり、どれも `TAGS` の語
+    #[test]
+    fn factory_tags_are_known() {
+        for e in factory() {
+            assert!(!e.preset.tags.is_empty(), "{} has no tags", e.preset.name);
+            for t in &e.preset.tags {
+                assert!(TAGS.contains(&t.as_str()), "{}: unknown tag {t}", e.preset.name);
+            }
+        }
+        let find = |n: &str| factory().into_iter().find(|e| e.preset.name == n).unwrap().preset;
+        assert_eq!(space_name(&find("Grand Piano")), "Dry");
+        assert_eq!(space_name(&find("Church Grand")), "Church");
+        assert_eq!(space_name(&find("Metal Bars")), "Plate");
+    }
+
+    #[test]
+    fn favorites_round_trip() {
+        let dir = std::env::temp_dir().join(format!("variable-piano-fav-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("favorites.json");
+        assert!(read_favorites(&path).is_empty());
+        let list = vec![PresetRef { name: "Glass".into(), user: false }, PresetRef { name: "Mine".into(), user: true }];
+        write_favorites(&path, &list).unwrap();
+        assert_eq!(read_favorites(&path), list);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
